@@ -77,7 +77,7 @@ void testFdAndScopeExit() {
 void testFileUtils() {
     const auto dir =
         std::filesystem::temp_directory_path() /
-        ("fcitx5_voice_fu_" +
+        ("fcitx5_dictation_fu_" +
          std::to_string(std::chrono::steady_clock::now()
                             .time_since_epoch()
                             .count()));

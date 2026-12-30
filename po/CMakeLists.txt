@@ -1,7 +1,7 @@
 set(VOICE_PO_LANGUAGES zh_CN)
 
 foreach (lang IN LISTS VOICE_PO_LANGUAGES)
-    set(mo_file "${CMAKE_CURRENT_BINARY_DIR}/${lang}/fcitx5-voice.mo")
+    set(mo_file "${CMAKE_CURRENT_BINARY_DIR}/${lang}/fcitx5-dictation.mo")
     add_custom_command(
         OUTPUT "${mo_file}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/${lang}"

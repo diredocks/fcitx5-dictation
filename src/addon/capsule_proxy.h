@@ -8,7 +8,7 @@
 namespace fcitx::voice {
 
 /// Proxy for the out-of-process Qt6 + LayerShellQt capsule helper.
-/// Shares common/capsule_protocol.h with fcitx5-voice-capsule. Step 1 keeps
+/// Shares common/capsule_protocol.h with fcitx5-dictation-capsule. Step 1 keeps
 /// spawning unimplemented so VoiceAddon gracefully falls back to Classic UI;
 /// Step 4 implements anonymous socketpair spawning and PR_SET_PDEATHSIG.
 class CapsuleProxy {

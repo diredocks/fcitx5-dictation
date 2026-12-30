@@ -5,8 +5,8 @@ add_library(voice_addon STATIC
 )
 
 target_compile_definitions(voice_addon PUBLIC
-    FCITX5_VOICE_CAPSULE_PATH="${FCITX_INSTALL_LIBEXECDIR}/fcitx5-voice-capsule"
-    FCITX_GETTEXT_DOMAIN="fcitx5-voice"
+    FCITX5_DICTATION_CAPSULE_PATH="${FCITX_INSTALL_LIBEXECDIR}/fcitx5-dictation-capsule"
+    FCITX_GETTEXT_DOMAIN="fcitx5-dictation"
     VOICE_LOCALEDIR="${FCITX_INSTALL_LOCALEDIR}"
 )
 
@@ -21,28 +21,28 @@ target_link_libraries(voice_addon PUBLIC
 
 # Keep factory.cpp directly on the MODULE target so static archive
 # dead-stripping never drops fcitx_addon_factory_instance*.
-add_library(fcitx5-voice MODULE
+add_library(fcitx5-dictation MODULE
     factory.cpp
 )
 
-target_link_libraries(fcitx5-voice PRIVATE
+target_link_libraries(fcitx5-dictation PRIVATE
     voice_addon
     voice_compile_warnings
 )
 
-set_target_properties(fcitx5-voice PROPERTIES
-    OUTPUT_NAME "fcitx5-voice"
+set_target_properties(fcitx5-dictation PROPERTIES
+    OUTPUT_NAME "fcitx5-dictation"
 )
 
-install(TARGETS fcitx5-voice
+install(TARGETS fcitx5-dictation
     DESTINATION "${FCITX_INSTALL_ADDONDIR}"
 )
 
 configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/voice.conf.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/voice.conf"
+    "${CMAKE_CURRENT_SOURCE_DIR}/dictation.conf.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/dictation.conf"
     @ONLY
 )
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/voice.conf"
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/dictation.conf"
     DESTINATION "${FCITX_INSTALL_PKGDATADIR}/addon"
 )

@@ -223,8 +223,8 @@ private:
 };
 
 void testConfigRoundTrip() {
-    ScopedEnvDir cfgDir("XDG_CONFIG_HOME", "fcitx5_voice_cfg");
-    const auto iniPath = cfgDir.path() / "voice.conf";
+    ScopedEnvDir cfgDir("XDG_CONFIG_HOME", "fcitx5_dictation_cfg");
+    const auto iniPath = cfgDir.path() / "dictation.conf";
 
     VoiceConfig cfg;
     cfg.triggerKey.setValue(fcitx::KeyList{fcitx::Key("Alt_R")});
@@ -369,8 +369,8 @@ void testHotkeyTracker() {
 }
 
 void testVoiceAddonFlows() {
-    ScopedEnvDir cfgDir("XDG_CONFIG_HOME", "fcitx5_voice_addon_cfg");
-    ScopedEnvDir dataDir("XDG_DATA_HOME", "fcitx5_voice_addon_data");
+    ScopedEnvDir cfgDir("XDG_CONFIG_HOME", "fcitx5_dictation_addon_cfg");
+    ScopedEnvDir dataDir("XDG_DATA_HOME", "fcitx5_dictation_addon_data");
 
     char arg0[] = "test-addon";
     char arg1[] = "--disable=all";

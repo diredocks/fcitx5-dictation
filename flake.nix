@@ -1,5 +1,5 @@
 {
-  description = "Fcitx5 streaming voice dictation addon (libfcitx5-voice + Qt6 capsule helper)";
+  description = "Fcitx5 streaming voice dictation addon (libfcitx5-dictation + Qt6 capsule helper)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -42,12 +42,12 @@
               kdePackages.layer-shell-qt
             ];
 
-            # Keep libfcitx5-voice.so completely untouched by Qt wrappers.
+            # Keep libfcitx5-dictation.so completely untouched by Qt wrappers.
             dontWrapQtApps = true;
 
             postFixup = ''
-              if [ -x "$out/libexec/fcitx5-voice-capsule" ]; then
-                wrapQtApp "$out/libexec/fcitx5-voice-capsule"
+              if [ -x "$out/libexec/fcitx5-dictation-capsule" ]; then
+                wrapQtApp "$out/libexec/fcitx5-dictation-capsule"
               fi
             '';
 

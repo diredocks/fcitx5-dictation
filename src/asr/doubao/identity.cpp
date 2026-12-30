@@ -182,7 +182,7 @@ std::vector<uint8_t> encodeTtEncrypt(std::span<const uint8_t> gzipBytes,
 }
 
 std::filesystem::path defaultIdentityPath() {
-    return xdgCacheDir() / "fcitx5-voice/doubaoime/credentials.json";
+    return xdgCacheDir() / "fcitx5-dictation/doubaoime/credentials.json";
 }
 
 std::string generateRandomHex(std::size_t numBytes) {

@@ -12,7 +12,7 @@
 namespace fcitx::voice {
 
 /// Shared anonymous AF_UNIX SOCK_DGRAM protocol between the Fcitx5 addon
-/// (CapsuleProxy) and the Qt6 helper process (fcitx5-voice-capsule).
+/// (CapsuleProxy) and the Qt6 helper process (fcitx5-dictation-capsule).
 inline constexpr std::size_t kCapsuleHeaderSize = 8;
 inline constexpr std::size_t kMaxCapsuleTextBytes = 2048;
 

@@ -129,7 +129,7 @@ VoiceAddon::VoiceAddon(fcitx::Instance *instance,
             }
         }));
 
-    FCITX_INFO() << "fcitx5-voice loaded";
+    FCITX_INFO() << "fcitx5-dictation loaded";
 }
 
 VoiceAddon::~VoiceAddon() {
@@ -147,12 +147,12 @@ VoiceAddon::~VoiceAddon() {
 
 void VoiceAddon::reloadConfig() {
     fcitx::readAsIni(config_, fcitx::StandardPathsType::PkgConfig,
-                     "conf/voice.conf");
+                     "conf/dictation.conf");
 }
 
 void VoiceAddon::save() {
     fcitx::safeSaveAsIni(config_, fcitx::StandardPathsType::PkgConfig,
-                         "conf/voice.conf");
+                         "conf/dictation.conf");
 }
 
 void VoiceAddon::setConfig(const fcitx::RawConfig &config) {

@@ -14,4 +14,4 @@ fcitx::AddonInstance *VoiceAddonFactory::create(fcitx::AddonManager *manager) {
 
 } // namespace fcitx::voice
 
-FCITX_ADDON_FACTORY_V2_BACKWARDS(voice, fcitx::voice::VoiceAddonFactory)
+FCITX_ADDON_FACTORY_V2_BACKWARDS(dictation, fcitx::voice::VoiceAddonFactory)
