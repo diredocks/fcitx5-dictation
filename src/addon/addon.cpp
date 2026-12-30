@@ -5,6 +5,7 @@
 
 #include <fcitx-config/iniparser.h>
 #include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/i18n.h>
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/standardpaths.h>
 #include <fcitx-utils/utf8.h>
@@ -58,12 +59,12 @@ void fillSurroundingText(fcitx::InputContext *ic, AsrSessionParams &params) {
 std::string formatClassicAux(SessionPhase phase, bool hasPreedit,
                              const std::string &partialText) {
     if (!hasPreedit && !partialText.empty()) {
-        return "撰写中 " + partialText;
+        return _("Composing: {}", partialText);
     }
     if (phase == SessionPhase::Recording && partialText.empty()) {
-        return "录音中";
+        return _("Recording");
     }
-    return "撰写中";
+    return _("Composing");
 }
 
 } // namespace
@@ -333,7 +334,7 @@ void VoiceAddon::failSession(const std::string &errorText) {
     } else if (target) {
         clearUI(target);
         instance_->showCustomInputMethodInformation(
-            target, "语音输入错误: " + errorText);
+            target, _("Voice input error: {}", errorText));
     }
     activeIC_.unwatch();
     partialText_.clear();

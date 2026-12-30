@@ -1,0 +1,61 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: fcitx5-dictation\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Doubao IME"
+msgstr "豆包输入法"
+
+msgid "Antigravity CLI"
+msgstr "Antigravity CLI"
+
+msgid "Classic"
+msgstr "经典"
+
+msgid "Capsule"
+msgstr "胶囊"
+
+msgid "Tap to Toggle / Hold to Talk"
+msgstr "点按切换 / 长按说话"
+
+msgid "Toggle"
+msgstr "点按切换"
+
+msgid "Hold to Talk"
+msgstr "长按说话"
+
+msgid "Trigger Hotkey"
+msgstr "触发热键"
+
+msgid "Trigger Mode"
+msgstr "触发模式"
+
+msgid "ASR Engine"
+msgstr "语音识别引擎"
+
+msgid "UI Theme"
+msgstr "界面主题"
+
+msgid "Auto-stop on Silence"
+msgstr "静音自动停止"
+
+msgid "Silence Duration (ms)"
+msgstr "静音时长（毫秒）"
+
+msgid "Antigravity CLI Proxy URL"
+msgstr "Antigravity CLI 代理地址"
+
+msgid "Recording"
+msgstr "录音中"
+
+msgid "Composing"
+msgstr "撰写中"
+
+msgid "Composing: {}"
+msgstr "撰写中：{}"
+
+msgid "Voice input error: {}"
+msgstr "语音输入错误：{}"

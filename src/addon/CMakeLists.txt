@@ -6,6 +6,8 @@ add_library(voice_addon STATIC
 
 target_compile_definitions(voice_addon PUBLIC
     FCITX5_VOICE_CAPSULE_PATH="${FCITX_INSTALL_LIBEXECDIR}/fcitx5-voice-capsule"
+    FCITX_GETTEXT_DOMAIN="fcitx5-voice"
+    VOICE_LOCALEDIR="${FCITX_INSTALL_LOCALEDIR}"
 )
 
 target_link_libraries(voice_addon PUBLIC

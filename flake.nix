@@ -24,6 +24,7 @@
               cmake
               ninja
               pkg-config
+              gettext
               kdePackages.extra-cmake-modules
               qt6.wrapQtAppsHook
             ];
@@ -83,6 +84,7 @@
               cmake
               ninja
               pkg-config
+              gettext
               kdePackages.extra-cmake-modules
               clang-tools
             ];
