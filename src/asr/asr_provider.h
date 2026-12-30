@@ -1,0 +1,56 @@
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <stop_token>
+
+#include "asr/asr_types.h"
+#include "common/async_worker.h"
+#include "common/ring_buffer.h"
+
+namespace fcitx::voice {
+
+class AsrProvider {
+public:
+    virtual ~AsrProvider() = default;
+
+    virtual void start(const AsrSessionParams &params,
+                       std::shared_ptr<PcmRingBuffer> audioBuffer,
+                       AsrEventCallback callback) = 0;
+    virtual void stop() = 0;
+    virtual void cancel() = 0;
+};
+
+/// Shared worker/ring-buffer lifecycle base for streaming ASR backends so
+/// DoubaoImeProvider and AgyCliProvider only implement protocol I/O.
+class StreamingAsrBase : public AsrProvider {
+public:
+    explicit StreamingAsrBase(ThreadReaper &reaper);
+    ~StreamingAsrBase() override;
+
+    void start(const AsrSessionParams &params,
+               std::shared_ptr<PcmRingBuffer> audioBuffer,
+               AsrEventCallback callback) final;
+    void stop() final;
+    void cancel() final;
+
+protected:
+    virtual void runSession(const AsrSessionParams &params,
+                            PcmRingBuffer &audioBuffer,
+                            const AsrEventCallback &callback,
+                            std::stop_token st) = 0;
+
+private:
+    AsyncWorker worker_;
+    std::shared_ptr<PcmRingBuffer> buffer_;
+};
+
+using AsrProviderFactory =
+    std::function<std::unique_ptr<AsrProvider>(AsrEngine, ThreadReaper &)>;
+
+std::unique_ptr<AsrProvider> createDoubaoImeProvider(ThreadReaper &reaper);
+std::unique_ptr<AsrProvider> createAgyCliProvider(ThreadReaper &reaper);
+std::unique_ptr<AsrProvider> createAsrProvider(AsrEngine engine,
+                                               ThreadReaper &reaper);
+
+} // namespace fcitx::voice

@@ -1,7 +1,5 @@
 #pragma once
 
-#include <array>
-#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -10,17 +8,20 @@
 #include <fcitx-utils/event.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/handlertable.h>
-#include <fcitx-utils/key.h>
 #include <fcitx-utils/trackableobject.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
 #include <fcitx/event.h>
 #include <fcitx/instance.h>
 
-#include "core/asr_provider.h"
-#include "core/capsule_proxy.h"
-#include "core/config.h"
-#include "core/pulse_capture.h"
+#include "addon/capsule_proxy.h"
+#include "addon/config.h"
+#include "addon/hotkey_tracker.h"
+#include "asr/asr_provider.h"
+#include "audio/pulse_capture.h"
+#include "audio/rms.h"
+#include "common/async_worker.h"
+#include "common/ring_buffer.h"
 
 namespace fcitx::voice {
 
@@ -58,16 +59,20 @@ public:
     void handleKeyEvent(fcitx::KeyEvent &event);
 
     const VoiceConfig &config() const noexcept { return config_; }
-    bool isRecording() const noexcept { return state_ == SessionState::Recording; }
-    bool isFinalizing() const noexcept { return state_ == SessionState::Finalizing; }
+    bool isRecording() const noexcept {
+        return state_ == SessionPhase::Recording;
+    }
+    bool isFinalizing() const noexcept {
+        return state_ == SessionPhase::Finalizing;
+    }
     uint64_t activeSessionId() const noexcept { return activeSessionId_; }
 
 private:
-    enum class SessionState { Idle, Recording, Finalizing };
-
     void startRecording(fcitx::InputContext *ic);
     void stopRecording();
     void cancelRecording();
+    void finishSession(const std::string &commitText);
+    void failSession(const std::string &errorText);
 
     void postWorkerEvent(WorkerEvent event);
     void handleWorkerEvent(const WorkerEvent &event);
@@ -76,7 +81,6 @@ private:
     void clearUI(fcitx::InputContext *ic);
     fcitx::InputContext *resolveTargetIC() const;
     bool useCapsuleUI() const noexcept;
-    std::string formatWaveform() const;
 
     fcitx::Instance *instance_;
     VoiceConfig config_;
@@ -89,6 +93,8 @@ private:
     std::unique_ptr<AsrProvider> activeProvider_;
     std::shared_ptr<PcmRingBuffer> activeBuffer_;
     CapsuleProxy capsuleProxy_;
+    HotkeyTracker hotkeys_;
+    WaveformMeter meter_;
 
     std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>>
         eventHandlers_;
@@ -97,18 +103,10 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> activeIC_;
     fcitx::TrackableObjectReference<fcitx::InputContext> lastFocusedIC_;
 
-    SessionState state_ = SessionState::Idle;
+    SessionPhase state_ = SessionPhase::Idle;
     uint64_t nextSessionId_ = 1;
     uint64_t activeSessionId_ = 0;
     std::string partialText_;
-    std::array<float, 5> rmsHistory_{};
-    std::size_t rmsWriteIdx_ = 0;
-
-    bool triggerKeyHeld_ = false;
-    fcitx::Key activeTriggerKey_;
-    fcitx::KeySym heldTriggerSym_ = FcitxKey_None;
-    fcitx::KeySym swallowReleaseSym_ = FcitxKey_None;
-    std::chrono::steady_clock::time_point pressTime_{};
 };
 
 class VoiceAddonFactory final : public fcitx::AddonFactory {

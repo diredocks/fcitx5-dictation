@@ -1,17 +1,19 @@
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <fcitx-config/iniparser.h>
-#include <fcitx-config/rawconfig.h>
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/eventloopinterface.h>
 #include <fcitx-utils/key.h>
@@ -23,10 +25,11 @@
 #include <fcitx/instance.h>
 #include <fcitx/text.h>
 
-#include "core/addon.h"
-#include "core/asr_provider.h"
-#include "core/config.h"
-#include "core/pulse_capture.h"
+#include "addon/addon.h"
+#include "addon/config.h"
+#include "addon/hotkey_tracker.h"
+#include "asr/asr_provider.h"
+#include "audio/pulse_capture.h"
 
 namespace {
 
@@ -42,15 +45,15 @@ class ScopedEnvDir {
 public:
     explicit ScopedEnvDir(const char *envName, const std::string &prefix)
         : envName_(envName) {
-        const char *old = std::getenv(envName_);
-        if (old) {
+        if (const char *old = std::getenv(envName_)) {
             hadOld_ = true;
             oldValue_ = old;
         }
         path_ = std::filesystem::temp_directory_path() /
                 (prefix + "_" +
-                 std::to_string(
-                     std::chrono::steady_clock::now().time_since_epoch().count()));
+                 std::to_string(std::chrono::steady_clock::now()
+                                    .time_since_epoch()
+                                    .count()));
         std::filesystem::create_directories(path_);
         setenv(envName_, path_.c_str(), 1);
     }
@@ -72,103 +75,6 @@ private:
     bool hadOld_ = false;
     std::string oldValue_;
     std::filesystem::path path_;
-};
-
-class TestInputContext final : public fcitx::InputContext {
-public:
-    explicit TestInputContext(fcitx::Instance &instance,
-                              const std::string &program = "test-app")
-        : fcitx::InputContext(instance.inputContextManager(), program) {
-        created();
-    }
-    ~TestInputContext() override { destroy(); }
-
-    const char *frontend() const override { return "test"; }
-
-    std::vector<std::string> committed;
-    std::string lastPreedit;
-
-protected:
-    void commitStringImpl(const std::string &str) override {
-        committed.push_back(str);
-    }
-    void deleteSurroundingTextImpl(int, unsigned int) override {}
-    void forwardKeyImpl(const fcitx::ForwardKeyEvent &) override {}
-    void updatePreeditImpl() override {
-        lastPreedit = inputPanel().clientPreedit().toString();
-    }
-};
-
-class FakeAudioBackend final : public AudioCaptureBackend {
-public:
-    FakeAudioBackend(std::vector<int16_t> amplitudeSchedule)
-        : schedule_(std::move(amplitudeSchedule)) {}
-
-    bool readFrame(std::span<int16_t> frame, std::string &) override {
-        const int16_t amp =
-            idx_ < schedule_.size() ? schedule_[idx_++] : int16_t{0};
-        for (std::size_t i = 0; i < frame.size(); ++i) {
-            frame[i] = (i % 2 == 0) ? amp : static_cast<int16_t>(-amp);
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        return true;
-    }
-
-private:
-    std::vector<int16_t> schedule_;
-    std::size_t idx_ = 0;
-};
-
-struct FakeAsrState {
-    std::atomic<int> startCount{0};
-    std::atomic<int> stopCount{0};
-    std::atomic<int> cancelCount{0};
-    std::atomic<uint64_t> lastSessionId{0};
-    AsrEventCallback lastCallback;
-    std::shared_ptr<PcmRingBuffer> lastBuffer;
-    std::mutex mutex;
-};
-
-class FakeAsrProvider final : public AsrProvider {
-public:
-    explicit FakeAsrProvider(std::shared_ptr<FakeAsrState> state)
-        : state_(std::move(state)) {}
-
-    void start(const AsrSessionParams &params,
-               std::shared_ptr<PcmRingBuffer> audioBuffer,
-               AsrEventCallback callback) override {
-        {
-            std::scoped_lock lock(state_->mutex);
-            state_->lastSessionId.store(params.session_id);
-            state_->lastCallback = callback;
-            state_->lastBuffer = audioBuffer;
-        }
-        state_->startCount.fetch_add(1);
-        if (callback) {
-            callback(AsrEvent{params.session_id, AsrEventKind::Ready, {}});
-            callback(
-                AsrEvent{params.session_id, AsrEventKind::Partial, "你好"});
-        }
-    }
-
-    void stop() override {
-        state_->stopCount.fetch_add(1);
-        AsrEventCallback cb;
-        uint64_t sid = 0;
-        {
-            std::scoped_lock lock(state_->mutex);
-            cb = state_->lastCallback;
-            sid = state_->lastSessionId.load();
-        }
-        if (cb) {
-            cb(AsrEvent{sid, AsrEventKind::Final, "你好世界。"});
-        }
-    }
-
-    void cancel() override { state_->cancelCount.fetch_add(1); }
-
-private:
-    std::shared_ptr<FakeAsrState> state_;
 };
 
 class StepRunner {
@@ -220,6 +126,95 @@ private:
     std::exception_ptr error_;
 };
 
+class TestInputContext final : public fcitx::InputContext {
+public:
+    explicit TestInputContext(fcitx::Instance &instance,
+                              const std::string &program = "test-app")
+        : fcitx::InputContext(instance.inputContextManager(), program) {
+        created();
+    }
+    ~TestInputContext() override { destroy(); }
+
+    const char *frontend() const override { return "test"; }
+
+    std::vector<std::string> committed;
+    std::string lastPreedit;
+
+protected:
+    void commitStringImpl(const std::string &str) override {
+        committed.push_back(str);
+    }
+    void deleteSurroundingTextImpl(int, unsigned int) override {}
+    void forwardKeyImpl(const fcitx::ForwardKeyEvent &) override {}
+    void updatePreeditImpl() override {
+        lastPreedit = inputPanel().clientPreedit().toString();
+    }
+};
+
+class FakeAudioBackend final : public AudioCaptureBackend {
+public:
+    explicit FakeAudioBackend(std::vector<int16_t> amplitudeSchedule)
+        : schedule_(std::move(amplitudeSchedule)) {}
+
+    bool readFrame(std::span<int16_t> frame, std::string &) override {
+        const int16_t amp =
+            idx_ < schedule_.size() ? schedule_[idx_++] : int16_t{0};
+        for (std::size_t i = 0; i < frame.size(); ++i) {
+            frame[i] = (i % 2 == 0) ? amp : static_cast<int16_t>(-amp);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return true;
+    }
+
+private:
+    std::vector<int16_t> schedule_;
+    std::size_t idx_ = 0;
+};
+
+struct FakeAsrState {
+    std::atomic<uint64_t> lastSessionId{0};
+    AsrEventCallback lastCallback;
+    std::mutex mutex;
+};
+
+class FakeAsrProvider final : public AsrProvider {
+public:
+    explicit FakeAsrProvider(std::shared_ptr<FakeAsrState> state)
+        : state_(std::move(state)) {}
+
+    void start(const AsrSessionParams &params, std::shared_ptr<PcmRingBuffer>,
+               AsrEventCallback callback) override {
+        {
+            std::scoped_lock lock(state_->mutex);
+            state_->lastSessionId.store(params.session_id);
+            state_->lastCallback = callback;
+        }
+        if (callback) {
+            callback(AsrEvent{params.session_id, AsrEventKind::Ready, {}});
+            callback(
+                AsrEvent{params.session_id, AsrEventKind::Partial, "你好"});
+        }
+    }
+
+    void stop() override {
+        AsrEventCallback cb;
+        uint64_t sid = 0;
+        {
+            std::scoped_lock lock(state_->mutex);
+            cb = state_->lastCallback;
+            sid = state_->lastSessionId.load();
+        }
+        if (cb) {
+            cb(AsrEvent{sid, AsrEventKind::Final, "你好世界。"});
+        }
+    }
+
+    void cancel() override {}
+
+private:
+    std::shared_ptr<FakeAsrState> state_;
+};
+
 void testConfigRoundTrip() {
     ScopedEnvDir cfgDir("XDG_CONFIG_HOME", "fcitx5_voice_cfg");
     const auto iniPath = cfgDir.path() / "voice.conf";
@@ -251,168 +246,66 @@ void testConfigRoundTrip() {
            "theme round-trip mismatch");
     expect(loaded.proxyUrl.value() == "http://127.0.0.1:7890",
            "proxyUrl round-trip mismatch");
-    expect(loaded.proxyForDoubao.value() == true,
-           "proxyForDoubao round-trip mismatch");
-    expect(loaded.silenceAutoStop.value() == true,
-           "silenceAutoStop round-trip mismatch");
+    expect(loaded.proxyForDoubao.value(), "proxyForDoubao mismatch");
+    expect(loaded.silenceAutoStop.value(), "silenceAutoStop mismatch");
     expect(loaded.silenceDurationMs.value() == 3500,
-           "silenceDurationMs round-trip mismatch");
-    expect(loaded.vocabulary.value().size() == 2 &&
-               loaded.vocabulary.value()[0] == "Fcitx5" &&
-               loaded.vocabulary.value()[1] == "Antigravity",
-           "vocabulary round-trip mismatch");
+           "silenceDurationMs mismatch");
+    expect(loaded.vocabulary.value() ==
+               std::vector<std::string>{"Fcitx5", "Antigravity"},
+           "vocabulary mismatch");
     std::cout << "[PASS] testConfigRoundTrip\n";
 }
 
-void testRmsAndRingBuffer() {
-    std::vector<int16_t> silence(160, 0);
-    expect(computeRms(silence) == 0.0f, "RMS of silence must be 0");
+void testHotkeyTracker() {
+    HotkeyTracker tracker;
+    const fcitx::KeyList triggers{fcitx::Key("Control+Alt+M")};
+    const fcitx::Key rawLower("Control+Alt+m");
 
-    std::vector<int16_t> fullScale(160, 32767);
-    const float fullRms = computeRms(fullScale);
-    expect(fullRms > 0.99f && fullRms <= 1.0f,
-           "RMS of full-scale square wave must be ~1.0");
+    // Case-normalized press starts recording
+    auto d = tracker.processKey(rawLower, rawLower.normalize(), false, triggers,
+                                TriggerMode::TapOrHold, SessionPhase::Idle);
+    expect(d.consumeEvent && d.action == HotkeyAction::Start,
+           "lowercase chord must match normalized trigger");
 
-    std::vector<int16_t> sine(1600);
-    for (std::size_t i = 0; i < sine.size(); ++i) {
-        sine[i] = static_cast<int16_t>(
-            16384.0 * std::sin(2.0 * 3.14159265358979 * i / 160.0));
-    }
-    const float sineRms = computeRms(sine);
-    expect(sineRms > 0.34f && sineRms < 0.37f,
-           "RMS of half-scale sine wave must be ~0.3535");
+    // Auto-repeat while held is suppressed
+    d = tracker.processKey(rawLower, rawLower.normalize(), false, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Recording);
+    expect(d.consumeEvent && d.action == HotkeyAction::None,
+           "auto-repeat must be swallowed");
 
-    // Wrap-around and overflow oldest-drop
-    PcmRingBuffer buf(10);
-    std::vector<int16_t> first = {1, 2, 3, 4, 5, 6};
-    buf.write(first);
-    expect(buf.available() == 6, "buffer available should be 6");
-    std::vector<int16_t> drain;
-    std::stop_source ss;
-    expect(buf.read(drain, 4, ss.get_token()) == PcmRingBuffer::ReadStatus::Ok,
-           "read 4 should succeed");
-    expect(drain.size() == 4 && drain[0] == 1 && drain[3] == 4,
-           "first read contents mismatch");
+    // Quick release stays latched in TapOrHold mode
+    d = tracker.processKey(rawLower, rawLower.normalize(), true, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Recording);
+    expect(d.consumeEvent && d.action == HotkeyAction::None,
+           "quick tap release must stay latched");
 
-    // Write 8 more -> 2 remaining + 8 new = 10 (exact wrap-around)
-    std::vector<int16_t> second = {7, 8, 9, 10, 11, 12, 13, 14};
-    buf.write(second);
-    expect(buf.available() == 10, "wrap-around available should be 10");
-    expect(buf.droppedSamples() == 0, "no samples dropped yet");
+    // Bare modifier chord interruption cancels and passes through
+    tracker.reset();
+    const fcitx::KeyList modTriggers{fcitx::Key("Alt_R")};
+    const fcitx::Key altR("Alt_R");
+    d = tracker.processKey(altR, altR.normalize(), false, modTriggers,
+                           TriggerMode::TapOrHold, SessionPhase::Idle);
+    expect(d.consumeEvent && d.action == HotkeyAction::Start,
+           "Alt_R starts recording");
+    const fcitx::Key altT("Alt+t");
+    d = tracker.processKey(altT, altT.normalize(), false, modTriggers,
+                           TriggerMode::TapOrHold, SessionPhase::Recording);
+    expect(!d.consumeEvent && d.action == HotkeyAction::Cancel,
+           "Alt_R + T chord must cancel and pass through");
 
-    // Write 3 more -> drops oldest 3 (5, 6, 7)
-    std::vector<int16_t> third = {15, 16, 17};
-    buf.write(third);
-    expect(buf.available() == 10, "overflow available capped at capacity");
-    expect(buf.droppedSamples() == 3, "3 oldest samples must be dropped");
-
-    const auto all = buf.drainAll();
-    expect(all.size() == 10 && all.front() == 8 && all.back() == 17,
-           "overflow should preserve newest samples");
-
-    // readFrame + partial EOF frame
-    std::vector<int16_t> frameData = {10, 20, 30, 40, 50};
-    buf.write(frameData);
-    buf.markEof();
-    std::array<int16_t, 4> frame{};
-    std::size_t n = 0;
-    expect(buf.readFrame(frame, n, ss.get_token()) ==
-               PcmRingBuffer::ReadStatus::Ok &&
-               n == 4 && frame[0] == 10 && frame[3] == 40,
-           "first readFrame mismatch");
-    expect(buf.readFrame(frame, n, ss.get_token()) ==
-               PcmRingBuffer::ReadStatus::Ok &&
-               n == 1 && frame[0] == 50,
-           "trailing partial frame mismatch");
-    expect(buf.readFrame(frame, n, ss.get_token()) ==
-               PcmRingBuffer::ReadStatus::Eof,
-           "subsequent readFrame must return Eof");
-
-    // abort behavior
-    PcmRingBuffer abortedBuf(10);
-    abortedBuf.abort();
-    expect(abortedBuf.read(drain, 4, ss.get_token()) ==
-               PcmRingBuffer::ReadStatus::Aborted,
-           "aborted buffer must return Aborted");
-
-    std::cout << "[PASS] testRmsAndRingBuffer\n";
-}
-
-void testPulseCaptureLifecycle() {
-    ThreadReaper reaper;
-
-    // 1. Speech followed by silence triggers onLevel and onSilenceTimeout
-    std::vector<int16_t> schedule;
-    for (int i = 0; i < 6; ++i) {
-        schedule.push_back(4000); // ~60ms loud speech
-    }
-    for (int i = 0; i < 15; ++i) {
-        schedule.push_back(0); // 150ms silence
-    }
-
-    auto buffer = std::make_shared<PcmRingBuffer>();
-    std::atomic<int> levels{0};
-    std::atomic<int> timeouts{0};
-    std::atomic<int> errors{0};
-
-    PulseCapture capture(reaper, [schedule](std::string &) {
-        return std::make_unique<FakeAudioBackend>(schedule);
-    });
-    CaptureOptions opts;
-    opts.silenceAutoStop = true;
-    opts.silenceDurationMs = 80;
-    CaptureCallbacks cbs;
-    cbs.onLevel = [&](uint64_t, float) { levels.fetch_add(1); };
-    cbs.onSilenceTimeout = [&](uint64_t) { timeouts.fetch_add(1); };
-    cbs.onError = [&](uint64_t, std::string) { errors.fetch_add(1); };
-
-    capture.start(42, buffer, opts, std::move(cbs));
-    std::this_thread::sleep_for(std::chrono::milliseconds(120));
-    capture.stop();
-
-    expect(levels.load() > 0, "PulseCapture must emit RMS level updates");
-    expect(timeouts.load() == 1,
-           "PulseCapture must emit exactly one post-speech silence timeout");
-    expect(errors.load() == 0, "unexpected capture error");
-
-    // 2. Stream open failure reports error and aborts buffer
-    auto errBuffer = std::make_shared<PcmRingBuffer>();
-    std::atomic<bool> gotErr{false};
-    PulseCapture failingCapture(reaper, [](std::string &err) {
-        err = "simulated pulse open failure";
-        return nullptr;
-    });
-    CaptureCallbacks errCbs;
-    errCbs.onError = [&](uint64_t sid, std::string msg) {
-        if (sid == 99 && msg == "simulated pulse open failure") {
-            gotErr.store(true);
-        }
-    };
-    failingCapture.start(99, errBuffer, CaptureOptions{}, std::move(errCbs));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    failingCapture.stop();
-    expect(gotErr.load(), "PulseCapture must report stream open failure");
-
-    std::vector<int16_t> out;
-    std::stop_source ss;
-    expect(errBuffer->read(out, 160, ss.get_token()) ==
-               PcmRingBuffer::ReadStatus::Aborted,
-           "failed open must abort ring buffer");
-
-    std::cout << "[PASS] testPulseCaptureLifecycle\n";
+    std::cout << "[PASS] testHotkeyTracker\n";
 }
 
 void testVoiceAddonFlows() {
     ScopedEnvDir cfgDir("XDG_CONFIG_HOME", "fcitx5_voice_addon_cfg");
     ScopedEnvDir dataDir("XDG_DATA_HOME", "fcitx5_voice_addon_data");
 
-    char arg0[] = "test-step1";
+    char arg0[] = "test-addon";
     char arg1[] = "--disable=all";
     char *argv[] = {arg0, arg1, nullptr};
 
     fcitx::Instance instance(2, argv);
     auto asrState = std::make_shared<FakeAsrState>();
-
     auto audioFactory = [](std::string &) -> std::unique_ptr<AudioCaptureBackend> {
         return std::make_unique<FakeAudioBackend>(
             std::vector<int16_t>(50, 3000));
@@ -423,18 +316,14 @@ void testVoiceAddonFlows() {
     };
 
     VoiceAddon addon(&instance, audioFactory, asrFactory);
-
     const fcitx::Key trigger("Control+Alt+m");
 
     TestInputContext icPreedit(instance);
     icPreedit.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-
     TestInputContext icNoPreedit(instance);
     icNoPreedit.setCapabilityFlags(fcitx::CapabilityFlags{});
-
     TestInputContext icHold(instance);
     icHold.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-
     TestInputContext icCancel(instance);
     icCancel.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
 
@@ -456,8 +345,8 @@ void testVoiceAddonFlows() {
     runner.add(40, [&]() {
         expect(icPreedit.lastPreedit == "你好",
                "Preedit-capable IC must show streaming ClientPreedit");
-        const std::string aux = icPreedit.inputPanel().auxUp().toString();
-        expect(aux.find("🎤") != std::string::npos,
+        expect(icPreedit.inputPanel().auxUp().toString().find("🎤") !=
+                   std::string::npos,
                "Classic AuxUp must show listening indicator");
 
         fcitx::KeyEvent press2(&icPreedit, trigger, false);
@@ -486,8 +375,8 @@ void testVoiceAddonFlows() {
     runner.add(40, [&]() {
         expect(icNoPreedit.lastPreedit.empty(),
                "Non-Preedit IC must keep ClientPreedit empty");
-        const std::string aux = icNoPreedit.inputPanel().auxUp().toString();
-        expect(aux.find("你好") != std::string::npos,
+        expect(icNoPreedit.inputPanel().auxUp().toString().find("你好") !=
+                   std::string::npos,
                "Non-Preedit IC must show partial text in AuxUp");
 
         fcitx::KeyEvent press2(&icNoPreedit, trigger, false);
@@ -507,7 +396,6 @@ void testVoiceAddonFlows() {
         fcitx::KeyEvent press(&icHold, trigger, false);
         addon.handleKeyEvent(press);
         expect(addon.isRecording(), "press starts recording");
-
         for (int i = 0; i < 3; ++i) {
             fcitx::KeyEvent repeat(&icHold, trigger, false);
             addon.handleKeyEvent(repeat);
@@ -538,7 +426,6 @@ void testVoiceAddonFlows() {
     });
     runner.add(30, [&]() {
         expect(addon.isRecording(), "recording active before Escape");
-
         fcitx::KeyEvent esc(&icCancel, fcitx::Key(FcitxKey_Escape), false);
         addon.handleKeyEvent(esc);
         expect(esc.filtered() && esc.accepted(), "Escape must be accepted");
@@ -548,7 +435,6 @@ void testVoiceAddonFlows() {
                "Escape must clear ClientPreedit");
         expect(icCancel.inputPanel().auxUp().toString().empty(),
                "Escape must clear AuxUp");
-
         if (staleCb) {
             staleCb(AsrEvent{staleSid, AsrEventKind::Final, "SHOULD_IGNORE"});
         }
@@ -559,7 +445,6 @@ void testVoiceAddonFlows() {
     });
 
     runner.run();
-
     std::cout << "[PASS] testVoiceAddonFlows\n";
 }
 
@@ -568,10 +453,9 @@ void testVoiceAddonFlows() {
 int main() {
     try {
         testConfigRoundTrip();
-        testRmsAndRingBuffer();
-        testPulseCaptureLifecycle();
+        testHotkeyTracker();
         testVoiceAddonFlows();
-        std::cout << "ALL STEP 1 TESTS PASSED\n";
+        std::cout << "ALL ADDON TESTS PASSED\n";
         return 0;
     } catch (const std::exception &e) {
         std::cerr << "TEST FAILED: " << e.what() << "\n";

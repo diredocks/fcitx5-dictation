@@ -2,11 +2,15 @@
 
 #include <string>
 
+#include "common/capsule_protocol.h"
+#include "common/fd.h"
+
 namespace fcitx::voice {
 
 /// Proxy for the out-of-process Qt6 + LayerShellQt capsule helper.
-/// Step 1 stub reports unavailable so VoiceAddon gracefully falls back to the
-/// Classic Fcitx5 InputPanel theme; full socketpair lifecycle is Step 4.
+/// Shares common/capsule_protocol.h with fcitx5-voice-capsule. Step 1 keeps
+/// spawning unimplemented so VoiceAddon gracefully falls back to Classic UI;
+/// Step 4 implements anonymous socketpair spawning and PR_SET_PDEATHSIG.
 class CapsuleProxy {
 public:
     CapsuleProxy() = default;
@@ -17,6 +21,12 @@ public:
     void updateFinalizing(const std::string &text);
     void showError(const std::string &message);
     void hide();
+
+private:
+    bool sendCommand(CapsuleCommandKind kind, const std::string &text,
+                     float rms = 0.0f) noexcept;
+
+    UniqueFd socketFd_;
 };
 
 } // namespace fcitx::voice

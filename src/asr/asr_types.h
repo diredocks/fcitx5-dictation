@@ -2,14 +2,15 @@
 
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <string>
 #include <vector>
 
-#include "core/config.h"
-#include "core/pulse_capture.h"
-
 namespace fcitx::voice {
+
+enum class AsrEngine {
+    DoubaoIme,
+    AgyCli,
+};
 
 enum class AsrEventKind {
     Ready,
@@ -39,22 +40,5 @@ struct AsrSessionParams {
 };
 
 using AsrEventCallback = std::function<void(AsrEvent)>;
-
-class AsrProvider {
-public:
-    virtual ~AsrProvider() = default;
-
-    virtual void start(const AsrSessionParams &params,
-                       std::shared_ptr<PcmRingBuffer> audioBuffer,
-                       AsrEventCallback callback) = 0;
-    virtual void stop() = 0;
-    virtual void cancel() = 0;
-};
-
-using AsrProviderFactory =
-    std::function<std::unique_ptr<AsrProvider>(AsrEngine, ThreadReaper &)>;
-
-std::unique_ptr<AsrProvider> createDoubaoImeProvider(ThreadReaper &reaper);
-std::unique_ptr<AsrProvider> createAgyCliProvider(ThreadReaper &reaper);
 
 } // namespace fcitx::voice

@@ -1,0 +1,65 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+
+#include "common/async_worker.h"
+#include "common/ring_buffer.h"
+
+namespace fcitx::voice {
+
+/// Abstract frame reader so PulseCapture can be tested deterministically
+/// without requiring a live PulseAudio/PipeWire daemon.
+class AudioCaptureBackend {
+public:
+    virtual ~AudioCaptureBackend() = default;
+    virtual bool readFrame(std::span<int16_t> frame, std::string &error) = 0;
+};
+
+using AudioStreamFactory =
+    std::function<std::unique_ptr<AudioCaptureBackend>(std::string &error)>;
+
+AudioStreamFactory makePulseSimpleStreamFactory();
+
+struct CaptureOptions {
+    bool silenceAutoStop = false;
+    int silenceDurationMs = 2000;
+    float speechThresholdRms = 0.025f;
+    float silenceThresholdRms = 0.015f;
+};
+
+struct CaptureCallbacks {
+    std::function<void(uint64_t sessionId, float rms)> onLevel;
+    std::function<void(uint64_t sessionId)> onSilenceTimeout;
+    std::function<void(uint64_t sessionId, std::string error)> onError;
+};
+
+/// Captures 16 kHz S16LE mono audio on a managed AsyncWorker using
+/// libpulse-simple (or an injected AudioStreamFactory), writing into a
+/// shared PcmRingBuffer and emitting RMS levels and silence timeouts.
+class PulseCapture {
+public:
+    explicit PulseCapture(ThreadReaper &reaper,
+                          AudioStreamFactory factory = {});
+    ~PulseCapture();
+
+    PulseCapture(const PulseCapture &) = delete;
+    PulseCapture &operator=(const PulseCapture &) = delete;
+    PulseCapture(PulseCapture &&) = delete;
+    PulseCapture &operator=(PulseCapture &&) = delete;
+
+    void start(uint64_t sessionId, std::shared_ptr<PcmRingBuffer> buffer,
+               CaptureOptions options, CaptureCallbacks callbacks);
+    void stop();
+    void cancel();
+
+private:
+    AsyncWorker worker_;
+    AudioStreamFactory factory_;
+    std::shared_ptr<PcmRingBuffer> buffer_;
+};
+
+} // namespace fcitx::voice

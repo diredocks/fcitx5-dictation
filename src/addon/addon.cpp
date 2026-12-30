@@ -1,0 +1,454 @@
+#include "addon/addon.h"
+
+#include <utility>
+
+#include <fcitx-config/iniparser.h>
+#include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/log.h>
+#include <fcitx-utils/standardpaths.h>
+#include <fcitx-utils/utf8.h>
+#include <fcitx/inputcontext.h>
+#include <fcitx/inputpanel.h>
+#include <fcitx/surroundingtext.h>
+#include <fcitx/text.h>
+
+namespace fcitx::voice {
+
+namespace {
+
+constexpr uint64_t kFinalizeTimeoutUsec = 6ULL * 1000ULL * 1000ULL;
+
+WorkerEventKind toWorkerEventKind(AsrEventKind kind) noexcept {
+    switch (kind) {
+    case AsrEventKind::Ready:
+        return WorkerEventKind::Ready;
+    case AsrEventKind::Partial:
+        return WorkerEventKind::Partial;
+    case AsrEventKind::Final:
+        return WorkerEventKind::Final;
+    case AsrEventKind::Error:
+        return WorkerEventKind::Error;
+    }
+    return WorkerEventKind::Error;
+}
+
+void fillSurroundingText(fcitx::InputContext *ic, AsrSessionParams &params) {
+    if (!ic) {
+        return;
+    }
+    params.client_program = ic->program();
+    const auto &st = ic->surroundingText();
+    if (!st.isValid()) {
+        return;
+    }
+    params.has_surrounding_text = true;
+    params.surrounding_text = st.text();
+    params.surrounding_cursor = st.cursor();
+    params.surrounding_anchor = st.anchor();
+
+    const std::size_t bytePos = fcitx::utf8::ncharByteLength(
+        params.surrounding_text.begin(), st.cursor());
+    if (bytePos <= params.surrounding_text.size()) {
+        params.preceding_text = params.surrounding_text.substr(0, bytePos);
+        params.following_text = params.surrounding_text.substr(bytePos);
+    }
+}
+
+std::string formatClassicListeningAux(bool hasPreedit,
+                                      const std::string &partialText,
+                                      const WaveformMeter &meter) {
+    const std::string wave = meter.formatBars();
+    if (hasPreedit || partialText.empty()) {
+        return "🎤 聆听中 " + wave;
+    }
+    return "🎤 " + wave + " " + partialText;
+}
+
+std::string formatClassicFinalizingAux(bool hasPreedit,
+                                       const std::string &partialText) {
+    if (hasPreedit || partialText.empty()) {
+        return "⏳ 识别中...";
+    }
+    return "⏳ " + partialText;
+}
+
+} // namespace
+
+VoiceAddon::VoiceAddon(fcitx::Instance *instance,
+                       AudioStreamFactory audioFactory,
+                       AsrProviderFactory asrFactory)
+    : instance_(instance),
+      aliveToken_(std::make_shared<bool>(true)),
+      capture_(reaper_, std::move(audioFactory)),
+      asrFactory_(asrFactory ? std::move(asrFactory) : createAsrProvider) {
+    dispatcher_.attach(&instance_->eventLoop());
+    reloadConfig();
+
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        fcitx::EventType::InputContextKeyEvent,
+        fcitx::EventWatcherPhase::PreInputMethod,
+        [this](fcitx::Event &event) {
+            handleKeyEvent(static_cast<fcitx::KeyEvent &>(event));
+        }));
+
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        fcitx::EventType::InputContextFocusIn,
+        fcitx::EventWatcherPhase::PreInputMethod,
+        [this](fcitx::Event &event) {
+            if (auto *ic = static_cast<fcitx::InputContextEvent &>(event)
+                               .inputContext()) {
+                lastFocusedIC_ = ic->watch();
+            }
+        }));
+
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        fcitx::EventType::InputContextFocusOut,
+        fcitx::EventWatcherPhase::PreInputMethod,
+        [this](fcitx::Event &event) {
+            auto *ic = static_cast<fcitx::InputContextEvent &>(event)
+                           .inputContext();
+            if (ic && activeIC_.get() == ic &&
+                state_ == SessionPhase::Recording) {
+                hotkeys_.releaseHold();
+            }
+        }));
+
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        fcitx::EventType::InputContextDestroyed,
+        fcitx::EventWatcherPhase::PreInputMethod,
+        [this](fcitx::Event &event) {
+            auto *ic = static_cast<fcitx::InputContextEvent &>(event)
+                           .inputContext();
+            if (ic && activeIC_.get() == ic) {
+                cancelRecording();
+            }
+            if (ic && lastFocusedIC_.get() == ic) {
+                lastFocusedIC_.unwatch();
+            }
+        }));
+
+    FCITX_INFO() << "fcitx5-voice loaded";
+}
+
+VoiceAddon::~VoiceAddon() {
+    aliveToken_.reset();
+    finalizeTimer_.reset();
+    capsuleProxy_.hide();
+    capture_.cancel();
+    if (activeProvider_) {
+        activeProvider_->cancel();
+        activeProvider_.reset();
+    }
+    activeBuffer_.reset();
+    dispatcher_.detach();
+}
+
+void VoiceAddon::reloadConfig() {
+    fcitx::readAsIni(config_, fcitx::StandardPathsType::PkgConfig,
+                     "conf/voice.conf");
+}
+
+void VoiceAddon::save() {
+    fcitx::safeSaveAsIni(config_, fcitx::StandardPathsType::PkgConfig,
+                         "conf/voice.conf");
+}
+
+void VoiceAddon::setConfig(const fcitx::RawConfig &config) {
+    config_.load(config, true);
+    save();
+}
+
+void VoiceAddon::handleKeyEvent(fcitx::KeyEvent &event) {
+    auto *ic = event.inputContext();
+    if (!ic) {
+        return;
+    }
+
+    const HotkeyDecision decision = hotkeys_.processKey(
+        event.rawKey(), event.key(), event.isRelease(),
+        config_.triggerKey.value(), config_.triggerMode.value(), state_);
+
+    if (decision.consumeEvent) {
+        event.filterAndAccept();
+    }
+
+    switch (decision.action) {
+    case HotkeyAction::None:
+        return;
+    case HotkeyAction::Start:
+        startRecording(ic);
+        return;
+    case HotkeyAction::Stop:
+        stopRecording();
+        return;
+    case HotkeyAction::Cancel:
+        cancelRecording();
+        return;
+    }
+}
+
+void VoiceAddon::startRecording(fcitx::InputContext *ic) {
+    finalizeTimer_.reset();
+    activeIC_ = ic->watch();
+    lastFocusedIC_ = ic->watch();
+    activeSessionId_ = nextSessionId_++;
+    const uint64_t sessionId = activeSessionId_;
+
+    state_ = SessionPhase::Recording;
+    partialText_.clear();
+    meter_.reset();
+    activeBuffer_ = std::make_shared<PcmRingBuffer>();
+
+    CaptureOptions captureOpts;
+    captureOpts.silenceAutoStop = config_.silenceAutoStop.value();
+    captureOpts.silenceDurationMs = config_.silenceDurationMs.value();
+
+    CaptureCallbacks captureCbs;
+    captureCbs.onLevel = [this](uint64_t sid, float rms) {
+        postWorkerEvent(WorkerEvent{sid, WorkerEventKind::Level, {}, rms});
+    };
+    captureCbs.onSilenceTimeout = [this](uint64_t sid) {
+        postWorkerEvent(
+            WorkerEvent{sid, WorkerEventKind::SilenceTimeout, {}, 0.0f});
+    };
+    captureCbs.onError = [this](uint64_t sid, std::string err) {
+        postWorkerEvent(
+            WorkerEvent{sid, WorkerEventKind::Error, std::move(err), 0.0f});
+    };
+
+    capture_.start(sessionId, activeBuffer_, captureOpts, std::move(captureCbs));
+
+    AsrSessionParams params;
+    params.session_id = sessionId;
+    params.proxy_url = config_.proxyUrl.value();
+    params.proxy_for_doubao = config_.proxyForDoubao.value();
+    params.vocabulary = config_.vocabulary.value();
+    fillSurroundingText(ic, params);
+
+    activeProvider_ = asrFactory_(config_.engine.value(), reaper_);
+    if (activeProvider_) {
+        activeProvider_->start(params, activeBuffer_, [this](AsrEvent ev) {
+            postWorkerEvent(WorkerEvent{
+                ev.session_id, toWorkerEventKind(ev.kind), std::move(ev.text),
+                0.0f});
+        });
+    }
+
+    updateUI(ic);
+}
+
+void VoiceAddon::stopRecording() {
+    if (state_ != SessionPhase::Recording) {
+        return;
+    }
+
+    state_ = SessionPhase::Finalizing;
+    capture_.stop();
+    if (activeBuffer_) {
+        activeBuffer_->markEof();
+    }
+    if (activeProvider_) {
+        activeProvider_->stop();
+    }
+
+    if (auto *ic = resolveTargetIC()) {
+        updateUI(ic);
+    }
+
+    const uint64_t sessionId = activeSessionId_;
+    std::weak_ptr<bool> weakAlive = aliveToken_;
+    finalizeTimer_ = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kFinalizeTimeoutUsec, 0,
+        [this, weakAlive, sessionId](fcitx::EventSourceTime *, uint64_t) {
+            if (weakAlive.expired() || sessionId != activeSessionId_ ||
+                state_ != SessionPhase::Finalizing) {
+                return false;
+            }
+            const std::string fallback = partialText_;
+            finishSession(fallback);
+            return false;
+        });
+}
+
+void VoiceAddon::cancelRecording() {
+    if (state_ == SessionPhase::Idle) {
+        return;
+    }
+
+    activeSessionId_ = nextSessionId_++;
+    state_ = SessionPhase::Idle;
+    finalizeTimer_.reset();
+    hotkeys_.releaseHold();
+
+    capture_.cancel();
+    if (activeProvider_) {
+        activeProvider_->cancel();
+        activeProvider_.reset();
+    }
+    activeBuffer_.reset();
+
+    capsuleProxy_.hide();
+    clearUI(activeIC_.get());
+    clearUI(resolveTargetIC());
+    activeIC_.unwatch();
+    partialText_.clear();
+}
+
+void VoiceAddon::finishSession(const std::string &commitText) {
+    finalizeTimer_.reset();
+    state_ = SessionPhase::Idle;
+    hotkeys_.releaseHold();
+
+    capture_.stop();
+    if (activeProvider_) {
+        activeProvider_->cancel();
+        activeProvider_.reset();
+    }
+    activeBuffer_.reset();
+    capsuleProxy_.hide();
+
+    auto *orig = activeIC_.get();
+    auto *target = resolveTargetIC();
+    clearUI(orig);
+    if (target && target != orig) {
+        clearUI(target);
+    }
+    if (target && !commitText.empty()) {
+        target->commitString(commitText);
+    }
+    activeIC_.unwatch();
+    partialText_.clear();
+}
+
+void VoiceAddon::failSession(const std::string &errorText) {
+    finalizeTimer_.reset();
+    state_ = SessionPhase::Idle;
+    hotkeys_.releaseHold();
+
+    capture_.cancel();
+    if (activeProvider_) {
+        activeProvider_->cancel();
+        activeProvider_.reset();
+    }
+    activeBuffer_.reset();
+
+    clearUI(activeIC_.get());
+    auto *target = resolveTargetIC();
+    if (useCapsuleUI()) {
+        capsuleProxy_.showError(errorText);
+    } else if (target) {
+        clearUI(target);
+        instance_->showCustomInputMethodInformation(
+            target, "语音输入错误: " + errorText);
+    }
+    activeIC_.unwatch();
+    partialText_.clear();
+}
+
+void VoiceAddon::postWorkerEvent(WorkerEvent event) {
+    std::weak_ptr<bool> weakAlive = aliveToken_;
+    dispatcher_.schedule([this, weakAlive, ev = std::move(event)]() {
+        if (weakAlive.expired()) {
+            return;
+        }
+        handleWorkerEvent(ev);
+    });
+}
+
+void VoiceAddon::handleWorkerEvent(const WorkerEvent &ev) {
+    if (ev.session_id != activeSessionId_ || state_ == SessionPhase::Idle) {
+        return;
+    }
+
+    switch (ev.kind) {
+    case WorkerEventKind::Ready:
+        return;
+    case WorkerEventKind::Level:
+        if (state_ != SessionPhase::Recording) {
+            return;
+        }
+        meter_.push(ev.rms);
+        updateUI(resolveTargetIC());
+        return;
+    case WorkerEventKind::SilenceTimeout:
+        if (state_ == SessionPhase::Recording && !hotkeys_.isTriggerHeld()) {
+            stopRecording();
+        }
+        return;
+    case WorkerEventKind::Partial:
+        partialText_ = ev.text;
+        updateUI(resolveTargetIC());
+        return;
+    case WorkerEventKind::Final:
+        finishSession(ev.text);
+        return;
+    case WorkerEventKind::Error:
+        failSession(ev.text);
+        return;
+    }
+}
+
+void VoiceAddon::updateUI(fcitx::InputContext *ic) {
+    if (!ic) {
+        return;
+    }
+
+    const bool hasPreedit =
+        ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit);
+    auto &panel = ic->inputPanel();
+
+    if (hasPreedit) {
+        fcitx::Text preedit(partialText_, fcitx::TextFormatFlag::Underline);
+        preedit.setCursor(static_cast<int>(partialText_.size()));
+        panel.setClientPreedit(preedit);
+    } else {
+        panel.setClientPreedit(fcitx::Text());
+    }
+    ic->updatePreedit();
+
+    if (useCapsuleUI()) {
+        if (state_ == SessionPhase::Recording) {
+            capsuleProxy_.updateListening(partialText_, meter_.latest());
+        } else if (state_ == SessionPhase::Finalizing) {
+            capsuleProxy_.updateFinalizing(partialText_);
+        }
+        return;
+    }
+
+    const std::string aux =
+        state_ == SessionPhase::Recording
+            ? formatClassicListeningAux(hasPreedit, partialText_, meter_)
+            : formatClassicFinalizingAux(hasPreedit, partialText_);
+    panel.setAuxUp(fcitx::Text(aux));
+    ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+}
+
+void VoiceAddon::clearUI(fcitx::InputContext *ic) {
+    if (!ic) {
+        return;
+    }
+    auto &panel = ic->inputPanel();
+    panel.setClientPreedit(fcitx::Text());
+    panel.setAuxUp(fcitx::Text());
+    ic->updatePreedit();
+    ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+}
+
+fcitx::InputContext *VoiceAddon::resolveTargetIC() const {
+    if (auto *ic = activeIC_.get()) {
+        return ic;
+    }
+    if (instance_) {
+        if (auto *ic = instance_->lastFocusedInputContext()) {
+            return ic;
+        }
+    }
+    return lastFocusedIC_.get();
+}
+
+bool VoiceAddon::useCapsuleUI() const noexcept {
+    return config_.theme.value() == UiTheme::Capsule &&
+           capsuleProxy_.isAvailable();
+}
+
+} // namespace fcitx::voice

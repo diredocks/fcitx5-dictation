@@ -1,0 +1,17 @@
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(LayerShellQt REQUIRED)
+
+add_executable(fcitx5-voice-capsule
+    main.cpp
+)
+
+target_link_libraries(fcitx5-voice-capsule PRIVATE
+    voice_common
+    voice_compile_warnings
+    Qt6::Widgets
+    LayerShellQt::Interface
+)
+
+install(TARGETS fcitx5-voice-capsule
+    DESTINATION "${FCITX_INSTALL_LIBEXECDIR}"
+)

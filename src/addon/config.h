@@ -10,9 +10,10 @@
 #include <fcitx-utils/i18n.h>
 #include <fcitx-utils/key.h>
 
+#include "asr/asr_types.h"
+
 namespace fcitx::voice {
 
-enum class AsrEngine { DoubaoIme, AgyCli };
 FCITX_CONFIG_ENUM_NAME_WITH_I18N(AsrEngine, N_("Doubao IME"),
                                  N_("Antigravity CLI"));
 
