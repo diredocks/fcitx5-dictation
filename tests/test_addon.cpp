@@ -228,9 +228,7 @@ void testConfigRoundTrip() {
     cfg.theme.setValue(UiTheme::Capsule);
     cfg.silenceAutoStop.setValue(true);
     cfg.silenceDurationMs.setValue(3500);
-    cfg.agyCli.mutableValue()->proxyUrl.setValue("http://127.0.0.1:7890");
-    cfg.agyCli.mutableValue()->vocabulary.setValue(
-        std::vector<std::string>{"Fcitx5", "Antigravity"});
+    cfg.agyCliProxyUrl.setValue("http://127.0.0.1:7890");
 
     expect(fcitx::safeSaveAsIni(cfg, iniPath.string()),
            "safeSaveAsIni must succeed");
@@ -249,11 +247,8 @@ void testConfigRoundTrip() {
     expect(loaded.silenceAutoStop.value(), "silenceAutoStop mismatch");
     expect(loaded.silenceDurationMs.value() == 3500,
            "silenceDurationMs mismatch");
-    expect(loaded.agyCli.value().proxyUrl.value() == "http://127.0.0.1:7890",
-           "agyCli.proxyUrl round-trip mismatch");
-    expect(loaded.agyCli.value().vocabulary.value() ==
-               std::vector<std::string>{"Fcitx5", "Antigravity"},
-           "agyCli.vocabulary mismatch");
+    expect(loaded.agyCliProxyUrl.value() == "http://127.0.0.1:7890",
+           "agyCliProxyUrl round-trip mismatch");
     std::cout << "[PASS] testConfigRoundTrip\n";
 }
 
@@ -320,8 +315,7 @@ void testVoiceAddonFlows() {
     {
         fcitx::RawConfig raw;
         raw.setValueByPath("Engine", "DoubaoIme");
-        raw.setValueByPath("AgyCli/ProxyUrl", "http://127.0.0.1:7890");
-        raw.setValueByPath("AgyCli/Vocabulary/0", "NixOS");
+        raw.setValueByPath("AgyCliProxyUrl", "http://127.0.0.1:7890");
         addon.setConfig(raw);
     }
     const fcitx::Key trigger("Control+Alt+m");
@@ -353,8 +347,6 @@ void testVoiceAddonFlows() {
             std::scoped_lock lock(asrState->mutex);
             expect(asrState->lastParams.proxy_url.empty(),
                    "Doubao session must not receive AgyCli proxy_url");
-            expect(asrState->lastParams.vocabulary.empty(),
-                   "Doubao session must not receive AgyCli vocabulary");
         }
     });
     runner.add(40, [&]() {

@@ -221,8 +221,7 @@ void VoiceAddon::startRecording(fcitx::InputContext *ic) {
     AsrSessionParams params;
     params.session_id = sessionId;
     if (config_.engine.value() == AsrEngine::AgyCli) {
-        params.proxy_url = config_.agyCli.value().proxyUrl.value();
-        params.vocabulary = config_.agyCli.value().vocabulary.value();
+        params.proxy_url = config_.agyCliProxyUrl.value();
         fillSurroundingText(ic, params);
     }
 

@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <functional>
 #include <string>
-#include <vector>
 
 namespace fcitx::voice {
 
@@ -28,7 +27,6 @@ struct AsrEvent {
 struct AsrSessionParams {
     uint64_t session_id = 0;
     std::string proxy_url;
-    std::vector<std::string> vocabulary;
     bool has_surrounding_text = false;
     std::string surrounding_text;
     unsigned int surrounding_cursor = 0;

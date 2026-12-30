@@ -65,11 +65,6 @@ void applyCurlCommonConfig(CURL *curl, const CurlCommonConfig &config) {
     if (config.transferTimeoutMs > 0) {
         curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, config.transferTimeoutMs);
     }
-    if (config.forceDirect) {
-        curl_easy_setopt(curl, CURLOPT_PROXY, "");
-        curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
-        return;
-    }
     if (!config.proxyUrl.empty()) {
         curl_easy_setopt(curl, CURLOPT_PROXY, config.proxyUrl.c_str());
     }

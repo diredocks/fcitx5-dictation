@@ -39,12 +39,11 @@ private:
 struct CurlCommonConfig {
     long connectTimeoutMs = 5000;
     long transferTimeoutMs = 0;
-    bool forceDirect = false;
     std::string proxyUrl;
     std::string noProxy;
 };
 
-/// Always sets CURLOPT_NOSIGNAL = 1L, timeouts, and proxy / direct rules.
+/// Always sets CURLOPT_NOSIGNAL = 1L, timeouts, and optional proxy/noproxy.
 void applyCurlCommonConfig(CURL *curl, const CurlCommonConfig &config);
 
 } // namespace fcitx::voice

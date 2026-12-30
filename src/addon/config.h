@@ -1,7 +1,6 @@
 #pragma once
 
 #include <string>
-#include <vector>
 
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/enum.h>
@@ -26,13 +25,6 @@ FCITX_CONFIG_ENUM_NAME_WITH_I18N(TriggerMode,
                                  N_("Toggle"), N_("Hold to Talk"));
 
 FCITX_CONFIGURATION(
-    AgyCliConfig,
-    fcitx::Option<std::string> proxyUrl{
-        this, "ProxyUrl", _("Proxy URL (HTTP/SOCKS5)"), ""};
-    fcitx::Option<std::vector<std::string>> vocabulary{
-        this, "Vocabulary", _("Custom Vocabulary"), {}};);
-
-FCITX_CONFIGURATION(
     VoiceConfig,
     fcitx::KeyListOption triggerKey{
         this,
@@ -54,7 +46,7 @@ FCITX_CONFIGURATION(
     fcitx::Option<int, fcitx::IntConstrain> silenceDurationMs{
         this, "SilenceDurationMs", _("Silence Duration (ms)"), 2000,
         fcitx::IntConstrain(500, 30000)};
-    fcitx::Option<AgyCliConfig> agyCli{
-        this, "AgyCli", _("Antigravity CLI")};);
+    fcitx::Option<std::string> agyCliProxyUrl{
+        this, "AgyCliProxyUrl", _("Antigravity CLI Proxy URL"), ""};);
 
 } // namespace fcitx::voice
