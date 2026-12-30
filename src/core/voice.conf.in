@@ -1,0 +1,11 @@
+[Addon]
+Name=Voice Dictation
+Name[zh_CN]=流式语音听写
+Comment=Streaming voice dictation for Fcitx5
+Comment[zh_CN]=Fcitx5 纯流式语音输入插件
+Type=SharedLibrary
+Library=libfcitx5-voice
+Category=Module
+Version=@PROJECT_VERSION@
+OnDemand=False
+Configurable=True
