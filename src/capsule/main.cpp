@@ -26,13 +26,13 @@ int parseSocketFdArg(int argc, char *argv[]) {
 
 int main(int argc, char *argv[]) {
     // Step 1 skeleton: full LayerShellQt wave capsule UI is Step 4.
-    fcitx::voice::UniqueFd socketFd(parseSocketFdArg(argc, argv));
+    fcitx::dictation::UniqueFd socketFd(parseSocketFdArg(argc, argv));
     if (!socketFd.valid()) {
         return 1;
     }
 
     QApplication app(argc, argv);
     (void)LayerShellQt::Window::get;
-    (void)fcitx::voice::recvCapsuleCommand(socketFd.get());
+    (void)fcitx::dictation::recvCapsuleCommand(socketFd.get());
     return 0;
 }

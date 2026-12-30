@@ -4,7 +4,7 @@
 #include <functional>
 #include <string>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 enum class AsrEngine {
     DoubaoIme,
@@ -38,4 +38,4 @@ struct AsrSessionParams {
 
 using AsrEventCallback = std::function<void(AsrEvent)>;
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

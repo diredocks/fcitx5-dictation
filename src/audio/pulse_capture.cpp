@@ -9,7 +9,7 @@
 
 #include "audio/rms.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 namespace {
 
@@ -215,4 +215,4 @@ void PulseCapture::cancel() {
     worker_.stop();
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

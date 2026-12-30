@@ -8,7 +8,7 @@
 #include <array>
 #include <cstring>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 namespace {
 
@@ -162,4 +162,4 @@ std::optional<CapsuleEvent> recvCapsuleEvent(int fd) noexcept {
     return CapsuleEvent{static_cast<CapsuleEventKind>(packet[3])};
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

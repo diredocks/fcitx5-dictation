@@ -1,5 +1,5 @@
 {
-  description = "Fcitx5 streaming voice dictation addon (libfcitx5-dictation + Qt6 capsule helper)";
+  description = "Fcitx5 voice dictation addon (libfcitx5-dictation + Qt6 capsule helper)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -59,7 +59,7 @@
             '';
 
             meta = with pkgs.lib; {
-              description = "Pure streaming voice dictation addon for Fcitx5";
+              description = "Voice dictation addon for Fcitx5";
               license = licenses.lgpl21Plus;
               platforms = platforms.linux;
             };

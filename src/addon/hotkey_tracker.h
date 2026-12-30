@@ -6,7 +6,7 @@
 
 #include "addon/config.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 enum class SessionPhase { Idle, Recording, Finalizing };
 enum class HotkeyAction { None, Start, Stop, Cancel, CommitAndStop };
@@ -18,7 +18,7 @@ struct HotkeyDecision {
 
 /// Pure hotkey state helper that keeps trigger normalization, debounce,
 /// auto-repeat suppression, bare-modifier chord cancellation, release
-/// swallowing, and TapOrHold timing out of VoiceAddon.
+/// swallowing, and TapOrHold timing out of DictationAddon.
 class HotkeyTracker {
 public:
     static constexpr auto kHoldThreshold = std::chrono::milliseconds(300);
@@ -56,4 +56,4 @@ private:
     std::chrono::steady_clock::time_point lastTriggerPressTime_{};
 };
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

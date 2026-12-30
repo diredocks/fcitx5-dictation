@@ -9,7 +9,7 @@
 
 #include "common/fd.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 /// Shared anonymous AF_UNIX SOCK_DGRAM protocol between the Fcitx5 addon
 /// (CapsuleProxy) and the Qt6 helper process (fcitx5-dictation-capsule).
@@ -55,4 +55,4 @@ std::optional<CapsuleCommand> recvCapsuleCommand(int fd);
 bool sendCapsuleEvent(int fd, CapsuleEvent ev) noexcept;
 std::optional<CapsuleEvent> recvCapsuleEvent(int fd) noexcept;
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

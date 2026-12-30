@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 /// Thread-safe one-time curl_global_init(CURL_GLOBAL_DEFAULT).
 void ensureCurlGlobalInit();
@@ -96,4 +96,4 @@ private:
     curl_socket_t sockfd_ = CURL_SOCKET_BAD;
 };
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

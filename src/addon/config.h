@@ -11,7 +11,7 @@
 
 #include "asr/asr_types.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 FCITX_CONFIG_ENUM_NAME_WITH_I18N(AsrEngine, N_("Doubao IME"),
                                  N_("Antigravity CLI"));
@@ -25,7 +25,7 @@ FCITX_CONFIG_ENUM_NAME_WITH_I18N(TriggerMode,
                                  N_("Toggle"), N_("Hold to Talk"));
 
 FCITX_CONFIGURATION(
-    VoiceConfig,
+    DictationConfig,
     fcitx::KeyListOption triggerKey{
         this,
         "TriggerKey",
@@ -49,4 +49,4 @@ FCITX_CONFIGURATION(
     fcitx::Option<std::string> agyCliProxyUrl{
         this, "AgyCliProxyUrl", _("Antigravity CLI Proxy URL"), ""};);
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

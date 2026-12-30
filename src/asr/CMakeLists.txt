@@ -1,4 +1,4 @@
-add_library(voice_asr STATIC
+add_library(dictation_asr STATIC
     asr_provider.cpp
     curl_session.cpp
     doubao/identity.cpp
@@ -7,9 +7,9 @@ add_library(voice_asr STATIC
     agy_cli_provider.cpp
 )
 
-target_link_libraries(voice_asr
+target_link_libraries(dictation_asr
     PUBLIC
-        voice_common
+        dictation_common
     PRIVATE
         CURL::libcurl
         OpenSSL::Crypto

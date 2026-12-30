@@ -8,7 +8,7 @@
 #include "common/async_worker.h"
 #include "common/ring_buffer.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 class AsrProvider {
 public:
@@ -53,4 +53,4 @@ std::unique_ptr<AsrProvider> createAgyCliProvider(ThreadReaper &reaper);
 std::unique_ptr<AsrProvider> createAsrProvider(AsrEngine engine,
                                                ThreadReaper &reaper);
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

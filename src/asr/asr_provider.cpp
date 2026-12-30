@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 StreamingAsrBase::StreamingAsrBase(ThreadReaper &reaper) : worker_(reaper) {}
 
@@ -54,4 +54,4 @@ std::unique_ptr<AsrProvider> createAsrProvider(AsrEngine engine,
     return createDoubaoImeProvider(reaper);
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

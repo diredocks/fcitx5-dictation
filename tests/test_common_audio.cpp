@@ -23,7 +23,7 @@
 
 namespace {
 
-using namespace fcitx::voice;
+using namespace fcitx::dictation;
 
 void expect(bool cond, const char *msg) {
     if (!cond) {

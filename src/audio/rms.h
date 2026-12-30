@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <span>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 /// Normalized RMS level in [0.0f, 1.0f] for S16LE PCM samples.
 float computeRms(std::span<const int16_t> samples) noexcept;
@@ -30,4 +30,4 @@ private:
     int silentMs_ = 0;
 };
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

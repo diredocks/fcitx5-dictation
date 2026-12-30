@@ -9,7 +9,7 @@
 
 #include "common/fd.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 /// Returns $XDG_CACHE_HOME, falling back to $HOME/.cache or temp directory.
 std::filesystem::path xdgCacheDir();
@@ -42,4 +42,4 @@ private:
     UniqueFd fd_;
 };
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

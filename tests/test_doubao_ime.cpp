@@ -26,9 +26,9 @@
 
 namespace {
 
-using namespace fcitx::voice;
-using namespace fcitx::voice::doubao;
-using namespace fcitx::voice::test;
+using namespace fcitx::dictation;
+using namespace fcitx::dictation::doubao;
+using namespace fcitx::dictation::test;
 
 void expect(bool cond, const char *msg) {
     if (!cond) {
@@ -748,6 +748,8 @@ void testStalledPartialWsFrameCancel() {
     writeCachedIdentity(credPath);
 
     LoopbackListener server;
+    std::atomic<bool> sawReady{false};
+    std::atomic<bool> sawFinalOrError{false};
     std::jthread wsThread([&](std::stop_token st) {
         HttpRequestData req;
         UniqueFd client = acceptAndUpgradeWs(server, req, 2000);
@@ -759,6 +761,13 @@ void testStalledPartialWsFrameCancel() {
         const std::string taskId = fieldAsStr(parseRawFields(payload), 8);
         sendWsBinaryFrame(client.get(),
                           buildWsResponse(taskId, "SessionStarted"));
+
+        // Wait until client emits Ready before stalling mid-frame, avoiding
+        // blocking drainIncoming() before SessionStarted is processed.
+        while (!sawReady.load() && !st.stop_requested()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if (st.stop_requested()) return;
 
         // Send fragmented binary frame (FIN = 0, opcode = 0x2, len = 3) and stall.
         const uint8_t partialFrame[5] = {0x02, 0x03, 'a', 'b', 'c'};
@@ -778,8 +787,6 @@ void testStalledPartialWsFrameCancel() {
 
     auto provider = createDoubaoImeProvider(reaper, cfg);
     auto audioBuf = std::make_shared<PcmRingBuffer>();
-    std::atomic<bool> sawReady{false};
-    std::atomic<bool> sawFinalOrError{false};
 
     AsrSessionParams params;
     params.session_id = 14;

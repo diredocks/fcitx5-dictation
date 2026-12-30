@@ -2,7 +2,7 @@
 
 #include <vector>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 namespace {
 
@@ -43,4 +43,4 @@ std::unique_ptr<AsrProvider> createAgyCliProvider(ThreadReaper &reaper) {
     return std::make_unique<AgyCliProvider>(reaper);
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

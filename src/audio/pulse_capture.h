@@ -10,7 +10,7 @@
 #include "common/async_worker.h"
 #include "common/ring_buffer.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 /// Abstract frame reader so PulseCapture can be tested deterministically
 /// without requiring a live PulseAudio/PipeWire daemon.
@@ -67,4 +67,4 @@ private:
     std::shared_ptr<std::atomic<int>> tailFrames_;
 };
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

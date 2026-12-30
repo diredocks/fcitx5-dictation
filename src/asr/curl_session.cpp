@@ -8,7 +8,7 @@
 #include <thread>
 #include <utility>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 namespace {
 
@@ -365,4 +365,4 @@ void CurlWebSocket::closeGracefully() noexcept {
     sockfd_ = CURL_SOCKET_BAD;
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

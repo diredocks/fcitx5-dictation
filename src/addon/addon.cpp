@@ -16,7 +16,7 @@
 
 #include "common/utf8_utils.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 namespace {
 
@@ -74,7 +74,7 @@ std::string formatClassicAux(SessionPhase phase, bool hasPreedit,
 
 } // namespace
 
-VoiceAddon::VoiceAddon(fcitx::Instance *instance,
+DictationAddon::DictationAddon(fcitx::Instance *instance,
                        AudioStreamFactory audioFactory,
                        AsrProviderFactory asrFactory)
     : instance_(instance),
@@ -126,7 +126,7 @@ VoiceAddon::VoiceAddon(fcitx::Instance *instance,
     FCITX_INFO() << "fcitx5-dictation loaded";
 }
 
-VoiceAddon::~VoiceAddon() {
+DictationAddon::~DictationAddon() {
     aliveToken_.reset();
     finalizeTimer_.reset();
     capsuleProxy_.hide();
@@ -139,22 +139,22 @@ VoiceAddon::~VoiceAddon() {
     dispatcher_.detach();
 }
 
-void VoiceAddon::reloadConfig() {
+void DictationAddon::reloadConfig() {
     fcitx::readAsIni(config_, fcitx::StandardPathsType::PkgConfig,
                      "conf/dictation.conf");
 }
 
-void VoiceAddon::save() {
+void DictationAddon::save() {
     fcitx::safeSaveAsIni(config_, fcitx::StandardPathsType::PkgConfig,
                          "conf/dictation.conf");
 }
 
-void VoiceAddon::setConfig(const fcitx::RawConfig &config) {
+void DictationAddon::setConfig(const fcitx::RawConfig &config) {
     config_.load(config, true);
     save();
 }
 
-void VoiceAddon::handleKeyEvent(fcitx::KeyEvent &event) {
+void DictationAddon::handleKeyEvent(fcitx::KeyEvent &event) {
     auto *ic = event.inputContext();
     if (!ic) {
         return;
@@ -192,27 +192,27 @@ void VoiceAddon::handleKeyEvent(fcitx::KeyEvent &event) {
     }
 }
 
-void VoiceAddon::handleFocusIn(fcitx::InputContext *ic) {
+void DictationAddon::handleFocusIn(fcitx::InputContext *ic) {
     if (ic && state_ != SessionPhase::Idle && activeIC_.get() != ic) {
         cancelRecording();
     }
 }
 
-void VoiceAddon::handleFocusOut(fcitx::InputContext *ic) {
+void DictationAddon::handleFocusOut(fcitx::InputContext *ic) {
     cancelIfActive(ic);
 }
 
-void VoiceAddon::handleReset(fcitx::InputContext *ic) {
+void DictationAddon::handleReset(fcitx::InputContext *ic) {
     cancelIfActive(ic);
 }
 
-void VoiceAddon::cancelIfActive(fcitx::InputContext *ic) {
+void DictationAddon::cancelIfActive(fcitx::InputContext *ic) {
     if (ic && activeIC_.get() == ic && state_ != SessionPhase::Idle) {
         cancelRecording();
     }
 }
 
-void VoiceAddon::startRecording(fcitx::InputContext *ic) {
+void DictationAddon::startRecording(fcitx::InputContext *ic) {
     finalizeTimer_.reset();
     ic->inputPanel().reset();
     activeIC_ = ic->watch();
@@ -266,7 +266,7 @@ void VoiceAddon::startRecording(fcitx::InputContext *ic) {
     updateUI(ic);
 }
 
-void VoiceAddon::stopRecording(bool withTailDelay) {
+void DictationAddon::stopRecording(bool withTailDelay) {
     if (state_ != SessionPhase::Recording) {
         return;
     }
@@ -297,7 +297,7 @@ void VoiceAddon::stopRecording(bool withTailDelay) {
         });
 }
 
-fcitx::InputContext *VoiceAddon::resetSessionState(bool cancelCapture) {
+fcitx::InputContext *DictationAddon::resetSessionState(bool cancelCapture) {
     activeSessionId_ = nextSessionId_++;
     finalizeTimer_.reset();
     state_ = SessionPhase::Idle;
@@ -320,7 +320,7 @@ fcitx::InputContext *VoiceAddon::resetSessionState(bool cancelCapture) {
     return ic;
 }
 
-void VoiceAddon::cancelRecording() {
+void DictationAddon::cancelRecording() {
     if (state_ == SessionPhase::Idle) {
         return;
     }
@@ -329,7 +329,7 @@ void VoiceAddon::cancelRecording() {
     clearUI(ic);
 }
 
-void VoiceAddon::finishSession(std::string commitText) {
+void DictationAddon::finishSession(std::string commitText) {
     auto *ic = resetSessionState(false);
     capsuleProxy_.hide();
     clearUI(ic);
@@ -338,7 +338,7 @@ void VoiceAddon::finishSession(std::string commitText) {
     }
 }
 
-void VoiceAddon::failSession(const std::string &errorText) {
+void DictationAddon::failSession(const std::string &errorText) {
     auto *ic = resetSessionState(true);
     clearUI(ic);
     if (useCapsuleUI()) {
@@ -349,7 +349,7 @@ void VoiceAddon::failSession(const std::string &errorText) {
     }
 }
 
-void VoiceAddon::postWorkerEvent(WorkerEvent event) {
+void DictationAddon::postWorkerEvent(WorkerEvent event) {
     std::weak_ptr<bool> weakAlive = aliveToken_;
     dispatcher_.schedule([this, weakAlive, ev = std::move(event)]() {
         if (weakAlive.expired()) {
@@ -359,7 +359,7 @@ void VoiceAddon::postWorkerEvent(WorkerEvent event) {
     });
 }
 
-void VoiceAddon::handleWorkerEvent(const WorkerEvent &ev) {
+void DictationAddon::handleWorkerEvent(const WorkerEvent &ev) {
     if (ev.session_id != activeSessionId_ || state_ == SessionPhase::Idle) {
         return;
     }
@@ -399,7 +399,7 @@ void VoiceAddon::handleWorkerEvent(const WorkerEvent &ev) {
     }
 }
 
-void VoiceAddon::updateUI(fcitx::InputContext *ic) {
+void DictationAddon::updateUI(fcitx::InputContext *ic) {
     if (!ic) {
         return;
     }
@@ -431,7 +431,7 @@ void VoiceAddon::updateUI(fcitx::InputContext *ic) {
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }
 
-void VoiceAddon::clearUI(fcitx::InputContext *ic) {
+void DictationAddon::clearUI(fcitx::InputContext *ic) {
     if (!ic) {
         return;
     }
@@ -440,9 +440,9 @@ void VoiceAddon::clearUI(fcitx::InputContext *ic) {
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }
 
-bool VoiceAddon::useCapsuleUI() const noexcept {
+bool DictationAddon::useCapsuleUI() const noexcept {
     return config_.theme.value() == UiTheme::Capsule &&
            capsuleProxy_.isAvailable();
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

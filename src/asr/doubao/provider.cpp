@@ -9,7 +9,7 @@
 
 #include "asr/curl_session.h"
 
-namespace fcitx::voice::doubao {
+namespace fcitx::dictation::doubao {
 
 namespace {
 
@@ -315,12 +315,12 @@ std::unique_ptr<AsrProvider> createDoubaoImeProvider(ThreadReaper &reaper,
     return std::make_unique<DoubaoImeProvider>(reaper, std::move(config));
 }
 
-} // namespace fcitx::voice::doubao
+} // namespace fcitx::dictation::doubao
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 std::unique_ptr<AsrProvider> createDoubaoImeProvider(ThreadReaper &reaper) {
     return doubao::createDoubaoImeProvider(reaper, doubao::DoubaoImeConfig{});
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

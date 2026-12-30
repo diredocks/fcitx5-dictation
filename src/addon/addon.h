@@ -23,7 +23,7 @@
 #include "common/async_worker.h"
 #include "common/ring_buffer.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 enum class WorkerEventKind {
     Level,
@@ -42,15 +42,15 @@ struct WorkerEvent {
     float rms = 0.0f;
 };
 
-class VoiceAddon final : public fcitx::AddonInstance {
+class DictationAddon final : public fcitx::AddonInstance {
 public:
-    explicit VoiceAddon(fcitx::Instance *instance,
+    explicit DictationAddon(fcitx::Instance *instance,
                         AudioStreamFactory audioFactory = {},
                         AsrProviderFactory asrFactory = {});
-    ~VoiceAddon() override;
+    ~DictationAddon() override;
 
-    VoiceAddon(const VoiceAddon &) = delete;
-    VoiceAddon &operator=(const VoiceAddon &) = delete;
+    DictationAddon(const DictationAddon &) = delete;
+    DictationAddon &operator=(const DictationAddon &) = delete;
 
     void reloadConfig() override;
     void save() override;
@@ -62,7 +62,7 @@ public:
     void handleFocusOut(fcitx::InputContext *ic);
     void handleReset(fcitx::InputContext *ic);
 
-    const VoiceConfig &config() const noexcept { return config_; }
+    const DictationConfig &config() const noexcept { return config_; }
     bool isRecording() const noexcept {
         return state_ == SessionPhase::Recording;
     }
@@ -88,7 +88,7 @@ private:
     bool useCapsuleUI() const noexcept;
 
     fcitx::Instance *instance_;
-    VoiceConfig config_;
+    DictationConfig config_;
     fcitx::EventDispatcher dispatcher_;
     std::shared_ptr<bool> aliveToken_;
 
@@ -113,9 +113,9 @@ private:
     std::string partialText_;
 };
 
-class VoiceAddonFactory final : public fcitx::AddonFactory {
+class DictationAddonFactory final : public fcitx::AddonFactory {
 public:
     fcitx::AddonInstance *create(fcitx::AddonManager *manager) override;
 };
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

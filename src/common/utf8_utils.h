@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 /// Strict RFC 3629 UTF-8 validation (rejects overlongs, surrogates, > U+10FFFF).
 bool isValidUtf8(std::string_view text) noexcept;
@@ -20,4 +20,4 @@ std::size_t clampUtf8Boundary(std::string_view text,
 /// prefixing "..." when truncated.
 std::string truncateUtf8Tail(std::string_view text, std::size_t maxChars);
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

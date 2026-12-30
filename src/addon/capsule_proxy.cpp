@@ -1,6 +1,6 @@
 #include "addon/capsule_proxy.h"
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 bool CapsuleProxy::isAvailable() const noexcept {
     return socketFd_.valid();
@@ -30,4 +30,4 @@ void CapsuleProxy::hide() {
     sendCommand(CapsuleCommandKind::Hide, {});
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

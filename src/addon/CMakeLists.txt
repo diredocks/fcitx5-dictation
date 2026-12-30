@@ -1,19 +1,19 @@
-add_library(voice_addon STATIC
+add_library(dictation_addon STATIC
     hotkey_tracker.cpp
     capsule_proxy.cpp
     addon.cpp
 )
 
-target_compile_definitions(voice_addon PUBLIC
+target_compile_definitions(dictation_addon PUBLIC
     FCITX5_DICTATION_CAPSULE_PATH="${FCITX_INSTALL_LIBEXECDIR}/fcitx5-dictation-capsule"
     FCITX_GETTEXT_DOMAIN="fcitx5-dictation"
-    VOICE_LOCALEDIR="${FCITX_INSTALL_LOCALEDIR}"
+    DICTATION_LOCALEDIR="${FCITX_INSTALL_LOCALEDIR}"
 )
 
-target_link_libraries(voice_addon PUBLIC
-    voice_common
-    voice_audio
-    voice_asr
+target_link_libraries(dictation_addon PUBLIC
+    dictation_common
+    dictation_audio
+    dictation_asr
     Fcitx5::Core
     Fcitx5::Config
     Fcitx5::Utils
@@ -26,8 +26,8 @@ add_library(fcitx5-dictation MODULE
 )
 
 target_link_libraries(fcitx5-dictation PRIVATE
-    voice_addon
-    voice_compile_warnings
+    dictation_addon
+    dictation_compile_warnings
 )
 
 set_target_properties(fcitx5-dictation PROPERTIES

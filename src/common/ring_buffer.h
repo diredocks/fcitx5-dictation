@@ -9,7 +9,7 @@
 #include <stop_token>
 #include <vector>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 /// Thread-safe circular PCM buffer (16 kHz S16LE mono) for pre-connect audio
 /// buffering and real-time streaming between audio capture and ASR providers.
@@ -66,4 +66,4 @@ private:
     bool aborted_ = false;
 };
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

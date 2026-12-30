@@ -15,7 +15,7 @@
 
 struct OpusEncoder;
 
-namespace fcitx::voice::doubao {
+namespace fcitx::dictation::doubao {
 
 inline constexpr std::string_view kAppKey = "OrnqKvSSrs";
 inline constexpr std::string_view kNamespace = "ASR";
@@ -131,4 +131,4 @@ private:
 std::unique_ptr<AsrProvider> createDoubaoImeProvider(ThreadReaper &reaper,
                                                      DoubaoImeConfig config);
 
-} // namespace fcitx::voice::doubao
+} // namespace fcitx::dictation::doubao

@@ -5,7 +5,7 @@
 #include <opus.h>
 #include <utility>
 
-namespace fcitx::voice::doubao {
+namespace fcitx::dictation::doubao {
 
 namespace {
 
@@ -227,4 +227,4 @@ TranscriptState::applyPayload(std::string_view jsonPayload, int64_t seqId) {
     return std::nullopt;
 }
 
-} // namespace fcitx::voice::doubao
+} // namespace fcitx::dictation::doubao

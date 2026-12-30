@@ -8,7 +8,7 @@
 #include <string>
 #include <thread>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 /// Joins retired std::jthread instances off the caller's thread so stop/cancel
 /// never blocks the Fcitx5 event loop, while joining everything on teardown.
@@ -56,4 +56,4 @@ private:
     std::jthread worker_;
 };
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

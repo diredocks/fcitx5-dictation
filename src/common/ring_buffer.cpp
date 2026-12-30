@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 PcmRingBuffer::PcmRingBuffer(std::size_t capacitySamples)
     : capacity_(capacitySamples > 0 ? capacitySamples : kDefaultCapacitySamples),
@@ -153,4 +153,4 @@ std::size_t PcmRingBuffer::droppedSamples() const {
     return droppedSamples_;
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

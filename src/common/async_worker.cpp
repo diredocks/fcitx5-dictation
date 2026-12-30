@@ -3,7 +3,7 @@
 #include <exception>
 #include <utility>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 ThreadReaper::ThreadReaper()
     : reaper_([this](std::stop_token st) { run(st); }) {}
@@ -82,4 +82,4 @@ void AsyncWorker::stop() {
     reaper_.retire(std::move(worker_));
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

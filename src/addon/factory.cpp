@@ -3,15 +3,15 @@
 #include <fcitx-utils/i18n.h>
 #include <fcitx/addonmanager.h>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
-fcitx::AddonInstance *VoiceAddonFactory::create(fcitx::AddonManager *manager) {
-    // Must run before VoiceConfig is constructed so option descriptions and
+fcitx::AddonInstance *DictationAddonFactory::create(fcitx::AddonManager *manager) {
+    // Must run before DictationConfig is constructed so option descriptions and
     // enum labels resolve through the addon's gettext domain.
-    fcitx::registerDomain(FCITX_GETTEXT_DOMAIN, VOICE_LOCALEDIR);
-    return new VoiceAddon(manager->instance());
+    fcitx::registerDomain(FCITX_GETTEXT_DOMAIN, DICTATION_LOCALEDIR);
+    return new DictationAddon(manager->instance());
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation
 
-FCITX_ADDON_FACTORY_V2_BACKWARDS(dictation, fcitx::voice::VoiceAddonFactory)
+FCITX_ADDON_FACTORY_V2_BACKWARDS(dictation, fcitx::dictation::DictationAddonFactory)

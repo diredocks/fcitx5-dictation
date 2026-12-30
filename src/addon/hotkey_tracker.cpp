@@ -2,7 +2,7 @@
 
 #include <fcitx-utils/keysymgen.h>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 fcitx::KeySym HotkeyTracker::canonicalSym(fcitx::KeySym sym) noexcept {
     if (sym >= FcitxKey_A && sym <= FcitxKey_Z) {
@@ -131,4 +131,4 @@ HotkeyDecision HotkeyTracker::handlePress(
     return {false, HotkeyAction::CommitAndStop};
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

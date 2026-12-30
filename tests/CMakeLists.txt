@@ -2,10 +2,10 @@ add_executable(test_common_audio
     test_common_audio.cpp
 )
 target_link_libraries(test_common_audio PRIVATE
-    voice_common
-    voice_audio
-    voice_asr
-    voice_compile_warnings
+    dictation_common
+    dictation_audio
+    dictation_asr
+    dictation_compile_warnings
 )
 add_test(NAME test_common_audio COMMAND test_common_audio)
 
@@ -13,8 +13,8 @@ add_executable(test_addon
     test_addon.cpp
 )
 target_link_libraries(test_addon PRIVATE
-    voice_addon
-    voice_compile_warnings
+    dictation_addon
+    dictation_compile_warnings
 )
 add_test(NAME test_addon COMMAND test_addon)
 
@@ -22,9 +22,9 @@ add_executable(test_doubao_ime
     test_doubao_ime.cpp
 )
 target_link_libraries(test_doubao_ime PRIVATE
-    voice_asr
-    voice_common
-    voice_compile_warnings
+    dictation_asr
+    dictation_common
+    dictation_compile_warnings
     OpenSSL::Crypto
     ZLIB::ZLIB
     nlohmann_json::nlohmann_json

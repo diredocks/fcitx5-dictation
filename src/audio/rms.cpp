@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 float computeRms(std::span<const int16_t> samples) noexcept {
     if (samples.empty()) {
@@ -55,4 +55,4 @@ bool SilenceTracker::observe(float rms, int frameMs) noexcept {
     return true;
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

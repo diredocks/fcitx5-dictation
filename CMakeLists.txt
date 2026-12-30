@@ -11,11 +11,11 @@ include(CTest)
 
 option(BUILD_CAPSULE "Build Qt6 bottom capsule helper" ON)
 
-add_library(voice_compile_warnings INTERFACE)
-target_compile_options(voice_compile_warnings INTERFACE
+add_library(dictation_compile_warnings INTERFACE)
+target_compile_options(dictation_compile_warnings INTERFACE
     -Wall -Wextra -Wpedantic
 )
-target_include_directories(voice_compile_warnings INTERFACE
+target_include_directories(dictation_compile_warnings INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 

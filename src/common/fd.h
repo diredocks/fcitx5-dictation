@@ -5,7 +5,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 /// Move-only RAII wrapper for a POSIX file descriptor.
 class UniqueFd {
@@ -73,4 +73,4 @@ ScopeExit<std::decay_t<Fn>> makeScopeExit(Fn &&fn) {
     return ScopeExit<std::decay_t<Fn>>(std::forward<Fn>(fn));
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

@@ -13,7 +13,7 @@
 #include <unistd.h>
 #include <utility>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 namespace {
 
@@ -166,4 +166,4 @@ void FileLock::release() noexcept {
     }
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

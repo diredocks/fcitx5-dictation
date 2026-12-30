@@ -15,7 +15,7 @@
 #include "common/fd.h"
 #include "common/file_utils.h"
 
-namespace fcitx::voice::doubao {
+namespace fcitx::dictation::doubao {
 
 namespace {
 
@@ -372,4 +372,4 @@ bool ensureDeviceIdentity(const DoubaoImeConfig &cfg, std::stop_token st,
     return true;
 }
 
-} // namespace fcitx::voice::doubao
+} // namespace fcitx::dictation::doubao

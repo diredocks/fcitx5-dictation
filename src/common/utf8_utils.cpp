@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace fcitx::voice {
+namespace fcitx::dictation {
 
 namespace {
 
@@ -112,4 +112,4 @@ std::string truncateUtf8Tail(std::string_view text, std::size_t maxChars) {
     return "..." + clean.substr(pos);
 }
 
-} // namespace fcitx::voice
+} // namespace fcitx::dictation

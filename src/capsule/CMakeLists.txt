@@ -6,8 +6,8 @@ add_executable(fcitx5-dictation-capsule
 )
 
 target_link_libraries(fcitx5-dictation-capsule PRIVATE
-    voice_common
-    voice_compile_warnings
+    dictation_common
+    dictation_compile_warnings
     Qt6::Widgets
     LayerShellQt::Interface
 )

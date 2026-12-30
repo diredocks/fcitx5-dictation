@@ -20,7 +20,7 @@
 
 #include "common/fd.h"
 
-namespace fcitx::voice::test {
+namespace fcitx::dictation::test {
 
 inline std::string toLowerAscii(std::string_view sv) {
     std::string out(sv);
@@ -313,4 +313,4 @@ inline UniqueFd acceptAndUpgradeWs(const LoopbackListener &server,
     return client;
 }
 
-} // namespace fcitx::voice::test
+} // namespace fcitx::dictation::test

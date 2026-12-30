@@ -34,7 +34,7 @@
 
 namespace {
 
-using namespace fcitx::voice;
+using namespace fcitx::dictation;
 
 void expect(bool cond, const char *msg) {
     if (!cond) {
@@ -226,7 +226,7 @@ void testConfigRoundTrip() {
     ScopedEnvDir cfgDir("XDG_CONFIG_HOME", "fcitx5_dictation_cfg");
     const auto iniPath = cfgDir.path() / "dictation.conf";
 
-    VoiceConfig cfg;
+    DictationConfig cfg;
     cfg.triggerKey.setValue(fcitx::KeyList{fcitx::Key("Alt_R")});
     cfg.triggerMode.setValue(TriggerMode::Hold);
     cfg.engine.setValue(AsrEngine::AgyCli);
@@ -238,7 +238,7 @@ void testConfigRoundTrip() {
     expect(fcitx::safeSaveAsIni(cfg, iniPath.string()),
            "safeSaveAsIni must succeed");
 
-    VoiceConfig loaded;
+    DictationConfig loaded;
     fcitx::readAsIni(loaded, iniPath.string());
     expect(loaded.triggerKey.value().size() == 1 &&
                loaded.triggerKey.value()[0] == fcitx::Key("Alt_R"),
@@ -386,7 +386,7 @@ struct AddonTestHarness {
     char *argv[3] = {arg0, arg1, nullptr};
     fcitx::Instance instance{2, argv};
     std::shared_ptr<FakeAsrState> asrState = std::make_shared<FakeAsrState>();
-    VoiceAddon addon;
+    DictationAddon addon;
     StepRunner runner;
     fcitx::Key trigger{"Control+Alt+m"};
 
