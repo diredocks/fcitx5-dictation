@@ -36,6 +36,7 @@ pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
 add_subdirectory(src/common)
 add_subdirectory(src/audio)
 add_subdirectory(src/asr)
+add_subdirectory(src/processor)
 add_subdirectory(src/addon)
 add_subdirectory(po)
 

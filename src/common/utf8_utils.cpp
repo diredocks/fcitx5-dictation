@@ -112,4 +112,31 @@ std::string truncateUtf8Tail(std::string_view text, std::size_t maxChars) {
     return "..." + clean.substr(pos);
 }
 
+std::size_t decodeUtf8(std::string_view text, std::size_t pos,
+                       char32_t &out) noexcept {
+    const std::size_t len = validCodepointLen(text, pos);
+    if (len == 0) {
+        return 0;
+    }
+    const auto b = [text, pos](std::size_t offset) noexcept -> char32_t {
+        return static_cast<uint8_t>(text[pos + offset]);
+    };
+    switch (len) {
+    case 1:
+        out = b(0);
+        return 1;
+    case 2:
+        out = ((b(0) & 0x1Fu) << 6) | (b(1) & 0x3Fu);
+        return 2;
+    case 3:
+        out = ((b(0) & 0x0Fu) << 12) | ((b(1) & 0x3Fu) << 6) | (b(2) & 0x3Fu);
+        return 3;
+    case 4:
+        out = ((b(0) & 0x07u) << 18) | ((b(1) & 0x3Fu) << 12) |
+              ((b(2) & 0x3Fu) << 6) | (b(3) & 0x3Fu);
+        return 4;
+    }
+    return 0;
+}
+
 } // namespace fcitx::dictation

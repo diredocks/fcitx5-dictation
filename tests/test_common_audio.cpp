@@ -20,6 +20,7 @@
 #include "common/file_utils.h"
 #include "common/ring_buffer.h"
 #include "common/utf8_utils.h"
+#include "processor/text_processor.h"
 
 namespace {
 
@@ -135,7 +136,102 @@ void testUtf8Utils() {
            "truncateUtf8Tail must preserve exact-limit text");
     expect(truncateUtf8Tail(longCjk, 4) == "...中中中中",
            "truncateUtf8Tail must keep trailing codepoints with ellipsis");
+    char32_t cp = 0;
+    expect(decodeUtf8("中", 0, cp) == 3 && cp == U'\u4E2D',
+           "decodeUtf8 must decode 3-byte CJK codepoint");
+    expect(decodeUtf8("\xF0\x9F\x98\x80", 0, cp) == 4 && cp == U'\U0001F600',
+           "decodeUtf8 must decode 4-byte emoji codepoint");
+    expect(decodeUtf8(std::string("\xFF", 1), 0, cp) == 0,
+           "decodeUtf8 must reject invalid byte");
     std::cout << "[PASS] testUtf8Utils\n";
+}
+
+void testTextProcessor() {
+    auto check = [](PunctuationMode mode, std::string_view input,
+                    std::string_view expected, const char *msg) {
+        const std::string actual = processPunctuation(input, mode);
+        expect(actual == expected, msg);
+        expect(processPunctuation(actual, mode) == actual,
+               "processPunctuation must be idempotent");
+    };
+
+    // Smart keeps text unchanged
+    check(PunctuationMode::Smart, "天啊！他是谁？", "天啊！他是谁？",
+          "Smart must keep punctuation");
+
+    // StripTrailing removes only trailing sentence/pause punctuation
+    check(PunctuationMode::StripTrailing, "你好。", "你好",
+          "StripTrailing must omit trailing period");
+    check(PunctuationMode::StripTrailing, "明天去那里玩？", "明天去那里玩",
+          "StripTrailing must omit trailing question mark");
+    check(PunctuationMode::StripTrailing, "天啊！他是谁？", "天啊！他是谁",
+          "StripTrailing must keep inner punctuation");
+    check(PunctuationMode::StripTrailing, "等等……", "等等",
+          "StripTrailing must omit trailing ellipsis");
+    check(PunctuationMode::StripTrailing, "你好。  ", "你好",
+          "StripTrailing must handle trailing whitespace");
+    check(PunctuationMode::StripTrailing, "《三体》。", "《三体》",
+          "StripTrailing must preserve closing book mark");
+    check(PunctuationMode::StripTrailing, "3.14", "3.14",
+          "StripTrailing must preserve decimal number");
+    check(PunctuationMode::StripTrailing, "C++", "C++",
+          "StripTrailing must preserve symbols");
+    check(PunctuationMode::StripTrailing, "。？！", "",
+          "StripTrailing on punctuation-only string must be empty");
+
+    // StripAll removes punctuation while keeping decimals, times, contractions, and word spacing
+    check(PunctuationMode::StripAll, "天啊！他是谁？", "天啊他是谁",
+          "StripAll must remove CJK punctuation");
+    check(PunctuationMode::StripAll, "你好，世界。", "你好世界",
+          "StripAll must remove comma and period");
+    check(PunctuationMode::StripAll, "Hello, world!", "Hello world",
+          "StripAll must preserve single word space");
+    check(PunctuationMode::StripAll, "a , b", "a b",
+          "StripAll must avoid double spaces around punctuation");
+    check(PunctuationMode::StripAll, "他说：“你好！”", "他说你好",
+          "StripAll must remove quotes and punctuation");
+    check(PunctuationMode::StripAll, "圆周率是3.14，时间是10:30！",
+          "圆周率是3.14时间是10:30",
+          "StripAll must preserve decimals and times");
+    check(PunctuationMode::StripAll, "don't stop!", "don't stop",
+          "StripAll must preserve contractions");
+    check(PunctuationMode::StripAll, "C++ 50% Wi-Fi", "C++ 50% Wi-Fi",
+          "StripAll must preserve technical symbols");
+    check(PunctuationMode::StripAll, "？！。", "",
+          "StripAll on punctuation-only string must be empty");
+
+    // ReplaceWithSpace replaces punctuation with single collapsed/trimmed spaces
+    check(PunctuationMode::ReplaceWithSpace, "天啊！他是谁？", "天啊 他是谁",
+          "ReplaceWithSpace must replace punctuation with space");
+    check(PunctuationMode::ReplaceWithSpace, "你好。", "你好",
+          "ReplaceWithSpace must trim trailing space");
+    check(PunctuationMode::ReplaceWithSpace, "天啊！！他是谁？！",
+          "天啊 他是谁",
+          "ReplaceWithSpace must collapse consecutive punctuation");
+    check(PunctuationMode::ReplaceWithSpace, "Hello, world!", "Hello world",
+          "ReplaceWithSpace must collapse punctuation and space");
+    check(PunctuationMode::ReplaceWithSpace, "“你好”，他说。", "你好 他说",
+          "ReplaceWithSpace must trim leading/trailing quotes");
+    check(PunctuationMode::ReplaceWithSpace, "圆周率是3.14，时间是10:30！",
+          "圆周率是3.14 时间是10:30",
+          "ReplaceWithSpace must preserve decimals and times");
+    check(PunctuationMode::ReplaceWithSpace, "don't stop!", "don't stop",
+          "ReplaceWithSpace must preserve contractions");
+    check(PunctuationMode::ReplaceWithSpace, "？！。", "",
+          "ReplaceWithSpace on punctuation-only string must be empty");
+
+    // processText chains UTF-8 sanitization -> punctuation processing
+    static constexpr char kRawInvalid[] = "天啊！\xFF" "他是谁？";
+    const std::string rawInvalid(kRawInvalid, sizeof(kRawInvalid) - 1);
+    expect(processText(rawInvalid, ProcessOptions{PunctuationMode::Smart}) ==
+               "天啊！他是谁？",
+           "processText(Smart) must still sanitize invalid UTF-8");
+    expect(processText(rawInvalid,
+                       ProcessOptions{PunctuationMode::ReplaceWithSpace}) ==
+               "天啊 他是谁",
+           "processText must chain UTF-8 sanitization and punctuation");
+
+    std::cout << "[PASS] testTextProcessor\n";
 }
 
 void testCapsuleProtocol() {
@@ -379,6 +475,7 @@ int main() {
         testFdAndScopeExit();
         testFileUtils();
         testUtf8Utils();
+        testTextProcessor();
         testCapsuleProtocol();
         testAsyncWorker();
         testRmsAndSilence();

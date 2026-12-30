@@ -5,6 +5,7 @@ target_link_libraries(test_common_audio PRIVATE
     dictation_common
     dictation_audio
     dictation_asr
+    dictation_processor
     dictation_compile_warnings
 )
 add_test(NAME test_common_audio COMMAND test_common_audio)

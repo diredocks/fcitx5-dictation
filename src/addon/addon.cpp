@@ -15,6 +15,7 @@
 #include <fcitx/text.h>
 
 #include "common/utf8_utils.h"
+#include "processor/text_processor.h"
 
 namespace fcitx::dictation {
 
@@ -333,6 +334,8 @@ void DictationAddon::finishSession(std::string commitText) {
     auto *ic = resetSessionState(false);
     capsuleProxy_.hide();
     clearUI(ic);
+    commitText =
+        processText(commitText, ProcessOptions{config_.punctuationMode.value()});
     if (ic && !commitText.empty()) {
         ic->commitString(commitText);
     }
@@ -387,11 +390,12 @@ void DictationAddon::handleWorkerEvent(const WorkerEvent &ev) {
         }
         return;
     case WorkerEventKind::Partial:
-        partialText_ = sanitizeUtf8(ev.text);
+        partialText_ =
+            processText(ev.text, ProcessOptions{config_.punctuationMode.value()});
         updateUI(activeIC_.get());
         return;
     case WorkerEventKind::Final:
-        finishSession(sanitizeUtf8(ev.text));
+        finishSession(ev.text);
         return;
     case WorkerEventKind::Error:
         failSession(ev.text);

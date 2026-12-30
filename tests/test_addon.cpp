@@ -231,6 +231,7 @@ void testConfigRoundTrip() {
     cfg.triggerMode.setValue(TriggerMode::Hold);
     cfg.engine.setValue(AsrEngine::AgyCli);
     cfg.theme.setValue(UiTheme::Capsule);
+    cfg.punctuationMode.setValue(PunctuationMode::ReplaceWithSpace);
     cfg.silenceAutoStop.setValue(true);
     cfg.silenceDurationMs.setValue(3500);
     cfg.agyCliProxyUrl.setValue("http://127.0.0.1:7890");
@@ -249,6 +250,8 @@ void testConfigRoundTrip() {
            "engine round-trip mismatch");
     expect(loaded.theme.value() == UiTheme::Capsule,
            "theme round-trip mismatch");
+    expect(loaded.punctuationMode.value() == PunctuationMode::ReplaceWithSpace,
+           "punctuationMode round-trip mismatch");
     expect(loaded.silenceAutoStop.value(), "silenceAutoStop mismatch");
     expect(loaded.silenceDurationMs.value() == 3500,
            "silenceDurationMs mismatch");
@@ -792,6 +795,80 @@ void testAddonFocusAndResetFlows() {
     std::cout << "[PASS] testAddonFocusAndResetFlows\n";
 }
 
+void testAddonPunctuationModes() {
+    AddonTestHarness h;
+    TestInputContext ic(h.instance);
+    ic.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    CapturedSession cap;
+
+    auto setMode = [&](const char *mode) {
+        fcitx::RawConfig raw;
+        raw.setValueByPath("Engine", "DoubaoIme");
+        raw.setValueByPath("PunctuationMode", mode);
+        h.addon.setConfig(raw);
+    };
+
+    // StripTrailing filters both Partial preedit and Final commit
+    h.add(1, [&]() {
+        setMode("Omit Trailing Punctuation");
+        h.tapKey(ic, h.trigger);
+        cap = h.captureSession();
+    });
+    h.add(40, [&]() {
+        cap.cb(AsrEvent{cap.id, AsrEventKind::Partial, "明天去那里玩？"});
+    });
+    h.add(30, [&]() {
+        expect(ic.lastPreedit == "明天去那里玩",
+               "StripTrailing must filter Partial preedit");
+        cap.cb(AsrEvent{cap.id, AsrEventKind::Final, "你好。"});
+    });
+    h.add(30, [&]() {
+        expect(ic.committed.size() == 1 && ic.committed.back() == "你好",
+               "StripTrailing must filter Final commit");
+    });
+
+    // StripAll filters both Partial preedit and Final commit
+    h.add(90, [&]() {
+        setMode("Omit All Punctuation");
+        h.tapKey(ic, h.trigger);
+        cap = h.captureSession();
+    });
+    h.add(40, [&]() {
+        cap.cb(AsrEvent{cap.id, AsrEventKind::Partial, "天啊！他是谁？"});
+    });
+    h.add(30, [&]() {
+        expect(ic.lastPreedit == "天啊他是谁",
+               "StripAll must filter Partial preedit");
+        cap.cb(AsrEvent{cap.id, AsrEventKind::Final, "天啊！他是谁？"});
+    });
+    h.add(30, [&]() {
+        expect(ic.committed.size() == 2 && ic.committed.back() == "天啊他是谁",
+               "StripAll must filter Final commit");
+    });
+
+    // ReplaceWithSpace filters both Partial preedit and Final commit
+    h.add(90, [&]() {
+        setMode("Replace Punctuation with Space");
+        h.tapKey(ic, h.trigger);
+        cap = h.captureSession();
+    });
+    h.add(40, [&]() {
+        cap.cb(AsrEvent{cap.id, AsrEventKind::Partial, "天啊！他是谁？"});
+    });
+    h.add(30, [&]() {
+        expect(ic.lastPreedit == "天啊 他是谁",
+               "ReplaceWithSpace must filter Partial preedit");
+        cap.cb(AsrEvent{cap.id, AsrEventKind::Final, "天啊！他是谁？"});
+    });
+    h.add(30, [&]() {
+        expect(ic.committed.size() == 3 && ic.committed.back() == "天啊 他是谁",
+               "ReplaceWithSpace must filter Final commit");
+    });
+
+    h.run();
+    std::cout << "[PASS] testAddonPunctuationModes\n";
+}
+
 } // namespace
 
 int main() {
@@ -803,6 +880,7 @@ int main() {
         testAddonBasicFlows();
         testAddonCancelAndInterruptFlows();
         testAddonFocusAndResetFlows();
+        testAddonPunctuationModes();
         std::cout << "ALL ADDON TESTS PASSED\n";
         return 0;
     } catch (const std::exception &e) {

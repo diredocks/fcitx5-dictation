@@ -10,6 +10,7 @@
 #include <fcitx-utils/key.h>
 
 #include "asr/asr_types.h"
+#include "processor/punctuation.h"
 
 namespace fcitx::dictation {
 
@@ -23,6 +24,11 @@ enum class TriggerMode { TapOrHold, Toggle, Hold };
 FCITX_CONFIG_ENUM_NAME_WITH_I18N(TriggerMode,
                                  N_("Tap to Toggle / Hold to Talk"),
                                  N_("Toggle"), N_("Hold to Talk"));
+
+FCITX_CONFIG_ENUM_NAME_WITH_I18N(PunctuationMode, N_("Smart"),
+                                 N_("Omit Trailing Punctuation"),
+                                 N_("Omit All Punctuation"),
+                                 N_("Replace Punctuation with Space"));
 
 FCITX_CONFIGURATION(
     DictationConfig,
@@ -41,6 +47,9 @@ FCITX_CONFIGURATION(
         this, "Engine", _("ASR Engine"), AsrEngine::DoubaoIme};
     fcitx::OptionWithAnnotation<UiTheme, UiThemeI18NAnnotation> theme{
         this, "Theme", _("UI Theme"), UiTheme::Classic};
+    fcitx::OptionWithAnnotation<PunctuationMode, PunctuationModeI18NAnnotation>
+        punctuationMode{this, "PunctuationMode", _("Punctuation"),
+                        PunctuationMode::Smart};
     fcitx::Option<bool> silenceAutoStop{
         this, "SilenceAutoStop", _("Auto-stop on Silence"), false};
     fcitx::Option<int, fcitx::IntConstrain> silenceDurationMs{

@@ -14,6 +14,7 @@ target_link_libraries(dictation_addon PUBLIC
     dictation_common
     dictation_audio
     dictation_asr
+    dictation_processor
     Fcitx5::Core
     Fcitx5::Config
     Fcitx5::Utils

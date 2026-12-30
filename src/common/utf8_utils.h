@@ -20,4 +20,10 @@ std::size_t clampUtf8Boundary(std::string_view text,
 /// prefixing "..." when truncated.
 std::string truncateUtf8Tail(std::string_view text, std::size_t maxChars);
 
+/// Decodes one valid RFC 3629 UTF-8 codepoint starting at text[pos].
+/// Returns the byte length (1..4) and writes the scalar value to out,
+/// or returns 0 if invalid/truncated.
+std::size_t decodeUtf8(std::string_view text, std::size_t pos,
+                       char32_t &out) noexcept;
+
 } // namespace fcitx::dictation

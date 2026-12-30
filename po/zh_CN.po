@@ -39,6 +39,21 @@ msgstr "语音识别引擎"
 msgid "UI Theme"
 msgstr "界面主题"
 
+msgid "Punctuation"
+msgstr "标点符号"
+
+msgid "Smart"
+msgstr "智能添加"
+
+msgid "Omit Trailing Punctuation"
+msgstr "省略句末标点"
+
+msgid "Omit All Punctuation"
+msgstr "省略所有标点"
+
+msgid "Replace Punctuation with Space"
+msgstr "空格代替标点"
+
 msgid "Auto-stop on Silence"
 msgstr "静音自动停止"
 
