@@ -54,14 +54,26 @@ msgstr "省略所有标点"
 msgid "Replace Punctuation with Space"
 msgstr "空格代替标点"
 
-msgid "Auto-stop on Silence"
+msgid "Text Processing"
+msgstr "文本处理"
+
+msgid "Silence Auto-stop"
 msgstr "静音自动停止"
+
+msgid "Enable"
+msgstr "启用"
 
 msgid "Silence Duration (ms)"
 msgstr "静音时长（毫秒）"
 
-msgid "Antigravity CLI Proxy URL"
-msgstr "Antigravity CLI 代理地址"
+msgid "Only takes effect when silence auto-stop is enabled"
+msgstr "仅在启用静音自动停止时生效"
+
+msgid "Proxy URL"
+msgstr "代理地址"
+
+msgid "Only used when ASR Engine is set to Antigravity CLI"
+msgstr "仅在语音识别引擎选择 Antigravity CLI 时使用"
 
 msgid "Recording"
 msgstr "录音中"

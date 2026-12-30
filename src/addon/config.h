@@ -31,6 +31,35 @@ FCITX_CONFIG_ENUM_NAME_WITH_I18N(PunctuationMode, N_("Smart"),
                                  N_("Replace Punctuation with Space"));
 
 FCITX_CONFIGURATION(
+    TextProcessingConfig,
+    fcitx::OptionWithAnnotation<PunctuationMode, PunctuationModeI18NAnnotation>
+        punctuationMode{this, "PunctuationMode", _("Punctuation"),
+                        PunctuationMode::Smart};);
+
+FCITX_CONFIGURATION(
+    SilenceDetectionConfig,
+    fcitx::Option<bool> enabled{this, "Enabled", _("Enable"), false};
+    fcitx::Option<int, fcitx::IntConstrain, fcitx::DefaultMarshaller<int>,
+                  fcitx::ToolTipAnnotation>
+        durationMs{
+            this,
+            "DurationMs",
+            _("Silence Duration (ms)"),
+            2000,
+            fcitx::IntConstrain(500, 30000),
+            fcitx::DefaultMarshaller<int>(),
+            fcitx::ToolTipAnnotation(
+                _("Only takes effect when silence auto-stop is enabled"))};);
+
+FCITX_CONFIGURATION(
+    AgyCliConfig,
+    fcitx::OptionWithAnnotation<std::string, fcitx::ToolTipAnnotation> proxyUrl{
+        this, "ProxyUrl", _("Proxy URL"), "", fcitx::NoConstrain<std::string>(),
+        fcitx::DefaultMarshaller<std::string>(),
+        fcitx::ToolTipAnnotation(
+            _("Only used when ASR Engine is set to Antigravity CLI"))};);
+
+FCITX_CONFIGURATION(
     DictationConfig,
     fcitx::KeyListOption triggerKey{
         this,
@@ -47,15 +76,10 @@ FCITX_CONFIGURATION(
         this, "Engine", _("ASR Engine"), AsrEngine::DoubaoIme};
     fcitx::OptionWithAnnotation<UiTheme, UiThemeI18NAnnotation> theme{
         this, "Theme", _("UI Theme"), UiTheme::Classic};
-    fcitx::OptionWithAnnotation<PunctuationMode, PunctuationModeI18NAnnotation>
-        punctuationMode{this, "PunctuationMode", _("Punctuation"),
-                        PunctuationMode::Smart};
-    fcitx::Option<bool> silenceAutoStop{
-        this, "SilenceAutoStop", _("Auto-stop on Silence"), false};
-    fcitx::Option<int, fcitx::IntConstrain> silenceDurationMs{
-        this, "SilenceDurationMs", _("Silence Duration (ms)"), 2000,
-        fcitx::IntConstrain(500, 30000)};
-    fcitx::Option<std::string> agyCliProxyUrl{
-        this, "AgyCliProxyUrl", _("Antigravity CLI Proxy URL"), ""};);
+    fcitx::Option<TextProcessingConfig> textProcessing{
+        this, "TextProcessing", _("Text Processing")};
+    fcitx::Option<SilenceDetectionConfig> silenceDetection{
+        this, "SilenceDetection", _("Silence Auto-stop")};
+    fcitx::Option<AgyCliConfig> agyCli{this, "AgyCli", _("Antigravity CLI")};);
 
 } // namespace fcitx::dictation

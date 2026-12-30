@@ -226,8 +226,8 @@ void DictationAddon::startRecording(fcitx::InputContext *ic) {
     activeBuffer_ = std::make_shared<PcmRingBuffer>();
 
     CaptureOptions captureOpts;
-    captureOpts.silenceAutoStop = config_.silenceAutoStop.value();
-    captureOpts.silenceDurationMs = config_.silenceDurationMs.value();
+    captureOpts.silenceAutoStop = config_.silenceDetection->enabled.value();
+    captureOpts.silenceDurationMs = config_.silenceDetection->durationMs.value();
 
     CaptureCallbacks captureCbs;
     captureCbs.onLevel = [this](uint64_t sid, float rms) {
@@ -251,7 +251,7 @@ void DictationAddon::startRecording(fcitx::InputContext *ic) {
     AsrSessionParams params;
     params.session_id = sessionId;
     if (config_.engine.value() == AsrEngine::AgyCli) {
-        params.proxy_url = config_.agyCliProxyUrl.value();
+        params.proxy_url = config_.agyCli->proxyUrl.value();
         fillSurroundingText(ic, params);
     }
 
@@ -334,8 +334,9 @@ void DictationAddon::finishSession(std::string commitText) {
     auto *ic = resetSessionState(false);
     capsuleProxy_.hide();
     clearUI(ic);
-    commitText =
-        processText(commitText, ProcessOptions{config_.punctuationMode.value()});
+    commitText = processText(
+        commitText,
+        ProcessOptions{config_.textProcessing->punctuationMode.value()});
     if (ic && !commitText.empty()) {
         ic->commitString(commitText);
     }
@@ -390,8 +391,9 @@ void DictationAddon::handleWorkerEvent(const WorkerEvent &ev) {
         }
         return;
     case WorkerEventKind::Partial:
-        partialText_ =
-            processText(ev.text, ProcessOptions{config_.punctuationMode.value()});
+        partialText_ = processText(
+            ev.text,
+            ProcessOptions{config_.textProcessing->punctuationMode.value()});
         updateUI(activeIC_.get());
         return;
     case WorkerEventKind::Final:

@@ -231,10 +231,11 @@ void testConfigRoundTrip() {
     cfg.triggerMode.setValue(TriggerMode::Hold);
     cfg.engine.setValue(AsrEngine::AgyCli);
     cfg.theme.setValue(UiTheme::Capsule);
-    cfg.punctuationMode.setValue(PunctuationMode::ReplaceWithSpace);
-    cfg.silenceAutoStop.setValue(true);
-    cfg.silenceDurationMs.setValue(3500);
-    cfg.agyCliProxyUrl.setValue("http://127.0.0.1:7890");
+    cfg.textProcessing.mutableValue()->punctuationMode.setValue(
+        PunctuationMode::ReplaceWithSpace);
+    cfg.silenceDetection.mutableValue()->enabled.setValue(true);
+    cfg.silenceDetection.mutableValue()->durationMs.setValue(3500);
+    cfg.agyCli.mutableValue()->proxyUrl.setValue("http://127.0.0.1:7890");
 
     expect(fcitx::safeSaveAsIni(cfg, iniPath.string()),
            "safeSaveAsIni must succeed");
@@ -250,13 +251,26 @@ void testConfigRoundTrip() {
            "engine round-trip mismatch");
     expect(loaded.theme.value() == UiTheme::Capsule,
            "theme round-trip mismatch");
-    expect(loaded.punctuationMode.value() == PunctuationMode::ReplaceWithSpace,
+    expect(loaded.textProcessing->punctuationMode.value() ==
+               PunctuationMode::ReplaceWithSpace,
            "punctuationMode round-trip mismatch");
-    expect(loaded.silenceAutoStop.value(), "silenceAutoStop mismatch");
-    expect(loaded.silenceDurationMs.value() == 3500,
-           "silenceDurationMs mismatch");
-    expect(loaded.agyCliProxyUrl.value() == "http://127.0.0.1:7890",
-           "agyCliProxyUrl round-trip mismatch");
+    expect(loaded.silenceDetection->enabled.value(),
+           "silenceDetection.enabled mismatch");
+    expect(loaded.silenceDetection->durationMs.value() == 3500,
+           "silenceDetection.durationMs mismatch");
+    expect(loaded.agyCli->proxyUrl.value() == "http://127.0.0.1:7890",
+           "agyCli.proxyUrl round-trip mismatch");
+
+    fcitx::RawConfig desc;
+    cfg.dumpDescription(desc);
+    const auto *silenceTooltip = desc.valueByPath(
+        "SilenceDetection$SilenceDetectionConfig/DurationMs/Tooltip");
+    const auto *agyTooltip =
+        desc.valueByPath("AgyCli$AgyCliConfig/ProxyUrl/Tooltip");
+    expect(silenceTooltip && !silenceTooltip->empty(),
+           "SilenceDetectionConfig/DurationMs must emit Tooltip");
+    expect(agyTooltip && !agyTooltip->empty(),
+           "AgyCliConfig/ProxyUrl must emit Tooltip");
     std::cout << "[PASS] testConfigRoundTrip\n";
 }
 
@@ -407,7 +421,7 @@ struct AddonTestHarness {
           runner(instance.eventLoop()) {
         fcitx::RawConfig raw;
         raw.setValueByPath("Engine", "DoubaoIme");
-        raw.setValueByPath("AgyCliProxyUrl", "http://127.0.0.1:7890");
+        raw.setValueByPath("AgyCli/ProxyUrl", "http://127.0.0.1:7890");
         addon.setConfig(raw);
     }
 
@@ -804,7 +818,7 @@ void testAddonPunctuationModes() {
     auto setMode = [&](const char *mode) {
         fcitx::RawConfig raw;
         raw.setValueByPath("Engine", "DoubaoIme");
-        raw.setValueByPath("PunctuationMode", mode);
+        raw.setValueByPath("TextProcessing/PunctuationMode", mode);
         h.addon.setConfig(raw);
     };
 
