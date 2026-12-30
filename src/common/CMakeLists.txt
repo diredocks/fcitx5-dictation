@@ -3,6 +3,7 @@ add_library(voice_common STATIC
     ring_buffer.cpp
     capsule_protocol.cpp
     file_utils.cpp
+    utf8_utils.cpp
 )
 
 target_link_libraries(voice_common PUBLIC

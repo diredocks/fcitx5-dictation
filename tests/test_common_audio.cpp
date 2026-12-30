@@ -19,6 +19,7 @@
 #include "common/fd.h"
 #include "common/file_utils.h"
 #include "common/ring_buffer.h"
+#include "common/utf8_utils.h"
 
 namespace {
 
@@ -110,6 +111,31 @@ void testFileUtils() {
                          ss.get_token(), err),
            "FileLock must succeed after release");
     std::cout << "[PASS] testFileUtils\n";
+}
+
+void testUtf8Utils() {
+    expect(isValidUtf8("hello 你好 \xF0\x9F\x98\x80"),
+           "valid ASCII/CJK/emoji UTF-8 must pass");
+    expect(!isValidUtf8(std::string("bad\xFF", 4)),
+           "0xFF byte must fail validation");
+    expect(!isValidUtf8("\xC0\xAF"), "overlong encoding must fail");
+    expect(!isValidUtf8("\xED\xA0\x80"), "UTF-16 surrogate must fail");
+    expect(!isValidUtf8("\xE4\xBD"), "truncated 3-byte sequence must fail");
+
+    expect(sanitizeUtf8(std::string("a\xFF" "中\xED\xA0\x80!", 9)) == "a中!",
+           "sanitizeUtf8 must drop invalid bytes and keep valid codepoints");
+    expect(clampUtf8Boundary("你好", 4) == 3,
+           "clampUtf8Boundary must snap back to codepoint start");
+
+    std::string longCjk;
+    for (int i = 0; i < 10; ++i) {
+        longCjk += "中";
+    }
+    expect(truncateUtf8Tail(longCjk, 10) == longCjk,
+           "truncateUtf8Tail must preserve exact-limit text");
+    expect(truncateUtf8Tail(longCjk, 4) == "...中中中中",
+           "truncateUtf8Tail must keep trailing codepoints with ellipsis");
+    std::cout << "[PASS] testUtf8Utils\n";
 }
 
 void testCapsuleProtocol() {
@@ -283,6 +309,38 @@ void testPulseCaptureAndAsrSkeletons() {
            "PulseCapture must emit one silence timeout");
     expect(errors.load() == 0, "unexpected capture error");
 
+    // Verify tail draining writes requested 10ms frames, marks EOF, and fires onStopped.
+    {
+        auto tailBuf = std::make_shared<PcmRingBuffer>();
+        std::atomic<int> stopped{0};
+        PulseCapture tailCapture(reaper, [](std::string &) {
+            return std::make_unique<FakeAudioBackend>(
+                std::vector<int16_t>(20, 1000));
+        });
+        CaptureCallbacks tailCbs;
+        tailCbs.onStopped = [&](uint64_t) { stopped.fetch_add(1); };
+        tailCapture.start(9, tailBuf, CaptureOptions{}, std::move(tailCbs));
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const std::size_t before = tailBuf->available();
+        tailCapture.stop(50); // 5 frames = 800 samples
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        while (stopped.load() == 0 &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        expect(stopped.load() == 1,
+               "PulseCapture::stop(tailMs) must fire onStopped once");
+        expect(tailBuf->available() >= before + 5 * PcmRingBuffer::kFrameSamples10ms,
+               "PulseCapture::stop(tailMs) must drain requested tail frames");
+        tailBuf->drainAll();
+        std::vector<int16_t> probe;
+        std::stop_source ss;
+        expect(tailBuf->read(probe, 1, ss.get_token()) ==
+                   PcmRingBuffer::ReadStatus::Eof,
+               "PulseCapture tail drain must mark buffer EOF");
+    }
+
     // Verify AgyCli skeleton shares StreamingAsrBase lifecycle offline, and
     // DoubaoIme factory returns a live provider instance.
     {
@@ -320,6 +378,7 @@ int main() {
     try {
         testFdAndScopeExit();
         testFileUtils();
+        testUtf8Utils();
         testCapsuleProtocol();
         testAsyncWorker();
         testRmsAndSilence();

@@ -28,6 +28,7 @@ namespace fcitx::voice {
 enum class WorkerEventKind {
     Level,
     SilenceTimeout,
+    CaptureStopped,
     Ready,
     Partial,
     Final,
@@ -72,7 +73,7 @@ public:
 
 private:
     void startRecording(fcitx::InputContext *ic);
-    void stopRecording();
+    void stopRecording(bool withTailDelay = true);
     void cancelRecording();
     void finishSession(const std::string &commitText);
     void failSession(const std::string &errorText);
@@ -104,7 +105,6 @@ private:
     std::unique_ptr<fcitx::EventSourceTime> finalizeTimer_;
 
     fcitx::TrackableObjectReference<fcitx::InputContext> activeIC_;
-    bool activeICFocused_ = false;
     fcitx::TrackableObjectReference<fcitx::InputContext> lastFocusedIC_;
 
     SessionPhase state_ = SessionPhase::Idle;

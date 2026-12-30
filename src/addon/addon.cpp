@@ -14,11 +14,15 @@
 #include <fcitx/surroundingtext.h>
 #include <fcitx/text.h>
 
+#include "common/utf8_utils.h"
+
 namespace fcitx::voice {
 
 namespace {
 
+constexpr int kStopTailMs = 150;
 constexpr uint64_t kFinalizeTimeoutUsec = 6ULL * 1000ULL * 1000ULL;
+constexpr std::size_t kMaxAuxPreviewChars = 30;
 
 WorkerEventKind toWorkerEventKind(AsrEventKind kind) noexcept {
     switch (kind) {
@@ -59,7 +63,8 @@ void fillSurroundingText(fcitx::InputContext *ic, AsrSessionParams &params) {
 std::string formatClassicAux(SessionPhase phase, bool hasPreedit,
                              const std::string &partialText) {
     if (!hasPreedit && !partialText.empty()) {
-        return _("Composing: {}", partialText);
+        return _("Composing: {}",
+                 truncateUtf8Tail(partialText, kMaxAuxPreviewChars));
     }
     if (phase == SessionPhase::Recording && partialText.empty()) {
         return _("Recording");
@@ -160,6 +165,12 @@ void VoiceAddon::handleKeyEvent(fcitx::KeyEvent &event) {
     if (!ic) {
         return;
     }
+    if (state_ == SessionPhase::Idle &&
+        ic->capabilityFlags().testAny(fcitx::CapabilityFlags{
+            fcitx::CapabilityFlag::PasswordOrSensitive,
+            fcitx::CapabilityFlag::Disable})) {
+        return;
+    }
 
     const HotkeyDecision decision = hotkeys_.processKey(
         event.rawKey(), event.key(), event.isRelease(),
@@ -189,11 +200,8 @@ void VoiceAddon::handleFocusIn(fcitx::InputContext *ic) {
         return;
     }
     lastFocusedIC_ = ic->watch();
-    if (activeIC_.get() == ic) {
-        activeICFocused_ = true;
-        if (state_ == SessionPhase::Recording) {
-            updateUI(ic);
-        }
+    if (state_ != SessionPhase::Idle && activeIC_.get() != ic) {
+        cancelRecording();
     }
 }
 
@@ -201,12 +209,8 @@ void VoiceAddon::handleFocusOut(fcitx::InputContext *ic) {
     if (!ic || activeIC_.get() != ic) {
         return;
     }
-    activeICFocused_ = false;
-    hotkeys_.releaseHold();
-    if (state_ == SessionPhase::Finalizing) {
+    if (state_ != SessionPhase::Idle) {
         cancelRecording();
-    } else if (state_ == SessionPhase::Recording) {
-        clearUI(ic);
     }
 }
 
@@ -221,8 +225,8 @@ void VoiceAddon::handleReset(fcitx::InputContext *ic) {
 
 void VoiceAddon::startRecording(fcitx::InputContext *ic) {
     finalizeTimer_.reset();
+    ic->inputPanel().reset();
     activeIC_ = ic->watch();
-    activeICFocused_ = true;
     lastFocusedIC_ = ic->watch();
     activeSessionId_ = nextSessionId_++;
     const uint64_t sessionId = activeSessionId_;
@@ -243,6 +247,10 @@ void VoiceAddon::startRecording(fcitx::InputContext *ic) {
     captureCbs.onSilenceTimeout = [this](uint64_t sid) {
         postWorkerEvent(
             WorkerEvent{sid, WorkerEventKind::SilenceTimeout, {}, 0.0f});
+    };
+    captureCbs.onStopped = [this](uint64_t sid) {
+        postWorkerEvent(
+            WorkerEvent{sid, WorkerEventKind::CaptureStopped, {}, 0.0f});
     };
     captureCbs.onError = [this](uint64_t sid, std::string err) {
         postWorkerEvent(
@@ -270,24 +278,20 @@ void VoiceAddon::startRecording(fcitx::InputContext *ic) {
     updateUI(ic);
 }
 
-void VoiceAddon::stopRecording() {
+void VoiceAddon::stopRecording(bool withTailDelay) {
     if (state_ != SessionPhase::Recording) {
         return;
     }
-    if (!activeICFocused_ || !activeIC_.get()) {
+    if (!activeIC_.get()) {
         cancelRecording();
         return;
     }
 
     state_ = SessionPhase::Finalizing;
-    capture_.stop();
-    if (activeBuffer_) {
-        activeBuffer_->markEof();
-    }
-    if (activeProvider_) {
+    capture_.stop(withTailDelay ? kStopTailMs : 0);
+    if (!withTailDelay && activeProvider_) {
         activeProvider_->stop();
     }
-
     updateUI(activeIC_.get());
 
     const uint64_t sessionId = activeSessionId_;
@@ -324,7 +328,6 @@ void VoiceAddon::cancelRecording() {
 
     capsuleProxy_.hide();
     clearUI(activeIC_.get());
-    activeICFocused_ = false;
     activeIC_.unwatch();
     partialText_.clear();
 }
@@ -344,12 +347,10 @@ void VoiceAddon::finishSession(const std::string &commitText) {
     capsuleProxy_.hide();
 
     auto *target = activeIC_.get();
-    const bool canCommit = target && activeICFocused_ && !commitText.empty();
     clearUI(target);
-    if (canCommit) {
+    if (target && !commitText.empty()) {
         target->commitString(commitText);
     }
-    activeICFocused_ = false;
     activeIC_.unwatch();
     partialText_.clear();
 }
@@ -376,7 +377,6 @@ void VoiceAddon::failSession(const std::string &errorText) {
         instance_->showCustomInputMethodInformation(
             target, _("Voice input error: {}", errorText));
     }
-    activeICFocused_ = false;
     activeIC_.unwatch();
     partialText_.clear();
 }
@@ -410,17 +410,20 @@ void VoiceAddon::handleWorkerEvent(const WorkerEvent &ev) {
         return;
     case WorkerEventKind::SilenceTimeout:
         if (state_ == SessionPhase::Recording && !hotkeys_.isTriggerHeld()) {
-            stopRecording();
+            stopRecording(false);
+        }
+        return;
+    case WorkerEventKind::CaptureStopped:
+        if (state_ == SessionPhase::Finalizing && activeProvider_) {
+            activeProvider_->stop();
         }
         return;
     case WorkerEventKind::Partial:
-        partialText_ = ev.text;
-        if (activeICFocused_) {
-            updateUI(activeIC_.get());
-        }
+        partialText_ = sanitizeUtf8(ev.text);
+        updateUI(activeIC_.get());
         return;
     case WorkerEventKind::Final:
-        finishSession(ev.text);
+        finishSession(sanitizeUtf8(ev.text));
         return;
     case WorkerEventKind::Error:
         failSession(ev.text);
@@ -464,9 +467,7 @@ void VoiceAddon::clearUI(fcitx::InputContext *ic) {
     if (!ic) {
         return;
     }
-    auto &panel = ic->inputPanel();
-    panel.setClientPreedit(fcitx::Text());
-    panel.setAuxUp(fcitx::Text());
+    ic->inputPanel().reset();
     ic->updatePreedit();
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }

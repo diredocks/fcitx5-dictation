@@ -28,6 +28,7 @@ void HotkeyTracker::reset() noexcept {
     heldSym_ = FcitxKey_None;
     swallowReleaseSym_ = FcitxKey_None;
     pressTime_ = {};
+    lastTriggerPressTime_ = {};
 }
 
 void HotkeyTracker::releaseHold() noexcept {
@@ -35,22 +36,21 @@ void HotkeyTracker::releaseHold() noexcept {
     heldSym_ = FcitxKey_None;
 }
 
-HotkeyDecision HotkeyTracker::processKey(fcitx::Key rawKey,
-                                         fcitx::Key normalizedKey,
-                                         bool isRelease,
-                                         const fcitx::KeyList &triggerKeys,
-                                         TriggerMode mode, SessionPhase phase) {
+HotkeyDecision HotkeyTracker::processKey(
+    fcitx::Key rawKey, fcitx::Key normalizedKey, bool isRelease,
+    const fcitx::KeyList &triggerKeys, TriggerMode mode, SessionPhase phase,
+    std::chrono::steady_clock::time_point now) {
     const fcitx::KeySym physSym = canonicalSym(rawKey.sym());
     if (isRelease) {
-        return handleRelease(physSym, mode, phase);
+        return handleRelease(physSym, mode, phase, now);
     }
     return handlePress(physSym, rawKey.isModifier(), normalizedKey, triggerKeys,
-                       phase);
+                       phase, now);
 }
 
-HotkeyDecision HotkeyTracker::handleRelease(fcitx::KeySym physSym,
-                                            TriggerMode mode,
-                                            SessionPhase phase) {
+HotkeyDecision HotkeyTracker::handleRelease(
+    fcitx::KeySym physSym, TriggerMode mode, SessionPhase phase,
+    std::chrono::steady_clock::time_point now) {
     if (swallowReleaseSym_ != FcitxKey_None && physSym == swallowReleaseSym_) {
         swallowReleaseSym_ = FcitxKey_None;
         return {true, HotkeyAction::None};
@@ -67,22 +67,20 @@ HotkeyDecision HotkeyTracker::handleRelease(fcitx::KeySym physSym,
     switch (mode) {
     case TriggerMode::Hold:
         return {true, HotkeyAction::Stop};
-    case TriggerMode::TapOrHold: {
-        const auto held = std::chrono::steady_clock::now() - pressTime_;
-        return {true, held >= kHoldThreshold ? HotkeyAction::Stop
-                                             : HotkeyAction::None};
-    }
+    case TriggerMode::TapOrHold:
+        return {true, (now - pressTime_) >= kHoldThreshold
+                          ? HotkeyAction::Stop
+                          : HotkeyAction::None};
     case TriggerMode::Toggle:
         return {true, HotkeyAction::None};
     }
     return {true, HotkeyAction::None};
 }
 
-HotkeyDecision HotkeyTracker::handlePress(fcitx::KeySym physSym,
-                                          bool rawIsModifier,
-                                          fcitx::Key normalizedKey,
-                                          const fcitx::KeyList &triggerKeys,
-                                          SessionPhase phase) {
+HotkeyDecision HotkeyTracker::handlePress(
+    fcitx::KeySym physSym, bool rawIsModifier, fcitx::Key normalizedKey,
+    const fcitx::KeyList &triggerKeys, SessionPhase phase,
+    std::chrono::steady_clock::time_point now) {
     const bool matched = matchesTriggerKeys(normalizedKey, triggerKeys);
 
     if (triggerHeld_) {
@@ -96,11 +94,17 @@ HotkeyDecision HotkeyTracker::handlePress(fcitx::KeySym physSym,
     }
 
     if (matched) {
+        if (lastTriggerPressTime_ != std::chrono::steady_clock::time_point{} &&
+            (now - lastTriggerPressTime_) < kTriggerDebounce) {
+            swallowReleaseSym_ = physSym;
+            return {true, HotkeyAction::None};
+        }
+        lastTriggerPressTime_ = now;
         if (phase == SessionPhase::Idle) {
             triggerHeld_ = true;
             activeTriggerKey_ = normalizedKey;
             heldSym_ = physSym;
-            pressTime_ = std::chrono::steady_clock::now();
+            pressTime_ = now;
             return {true, HotkeyAction::Start};
         }
         swallowReleaseSym_ = physSym;
@@ -108,28 +112,23 @@ HotkeyDecision HotkeyTracker::handlePress(fcitx::KeySym physSym,
                                                        : HotkeyAction::Cancel};
     }
 
-    if (phase == SessionPhase::Finalizing) {
-        if (normalizedKey.check(fcitx::Key(FcitxKey_Escape))) {
-            return {true, HotkeyAction::Cancel};
-        }
-        if (!normalizedKey.isModifier() && !rawIsModifier) {
-            return {false, HotkeyAction::Cancel};
-        }
-        return {false, HotkeyAction::None};
-    }
-
-    if (phase != SessionPhase::Recording) {
+    if (phase == SessionPhase::Idle) {
         return {false, HotkeyAction::None};
     }
     if (normalizedKey.check(fcitx::Key(FcitxKey_Escape))) {
+        swallowReleaseSym_ = physSym;
         return {true, HotkeyAction::Cancel};
     }
     const bool isEnter = normalizedKey.check(fcitx::Key(FcitxKey_Return)) ||
                          normalizedKey.check(fcitx::Key(FcitxKey_KP_Enter));
-    if (!triggerHeld_ && isEnter) {
+    if (phase == SessionPhase::Recording && !triggerHeld_ && isEnter) {
+        swallowReleaseSym_ = physSym;
         return {true, HotkeyAction::Stop};
     }
-    return {false, HotkeyAction::None};
+    if (normalizedKey.isModifier() || rawIsModifier) {
+        return {false, HotkeyAction::None};
+    }
+    return {false, HotkeyAction::Cancel};
 }
 
 } // namespace fcitx::voice

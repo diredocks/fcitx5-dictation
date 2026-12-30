@@ -1,4 +1,5 @@
 #include "common/capsule_protocol.h"
+#include "common/utf8_utils.h"
 
 #include <fcntl.h>
 #include <sys/socket.h>
@@ -15,17 +16,6 @@ constexpr uint8_t kMagic0 = 'V';
 constexpr uint8_t kMagic1 = 'C';
 constexpr uint8_t kProtocolVersion = 1;
 constexpr std::size_t kEventPacketSize = 4;
-
-std::size_t clampUtf8Boundary(std::string_view text, std::size_t maxBytes) {
-    if (text.size() <= maxBytes) {
-        return text.size();
-    }
-    std::size_t end = maxBytes;
-    while (end > 0 && (static_cast<uint8_t>(text[end]) & 0xC0u) == 0x80u) {
-        --end;
-    }
-    return end;
-}
 
 bool isValidCommandKind(uint8_t raw) noexcept {
     return raw <= static_cast<uint8_t>(CapsuleCommandKind::Shutdown);

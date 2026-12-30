@@ -18,6 +18,7 @@
 #include <fcitx-utils/eventloopinterface.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/keysymgen.h>
+#include <fcitx-utils/utf8.h>
 #include <fcitx/event.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
@@ -260,65 +261,109 @@ void testHotkeyTracker() {
     HotkeyTracker tracker;
     const fcitx::KeyList triggers{fcitx::Key("Control+Alt+M")};
     const fcitx::Key rawLower("Control+Alt+m");
+    const auto t0 = std::chrono::steady_clock::now();
 
     // Case-normalized press starts recording
     auto d = tracker.processKey(rawLower, rawLower.normalize(), false, triggers,
-                                TriggerMode::TapOrHold, SessionPhase::Idle);
+                                TriggerMode::TapOrHold, SessionPhase::Idle, t0);
     expect(d.consumeEvent && d.action == HotkeyAction::Start,
            "lowercase chord must match normalized trigger");
 
     // Auto-repeat while held is suppressed
     d = tracker.processKey(rawLower, rawLower.normalize(), false, triggers,
-                           TriggerMode::TapOrHold, SessionPhase::Recording);
+                           TriggerMode::TapOrHold, SessionPhase::Recording,
+                           t0 + std::chrono::milliseconds(10));
     expect(d.consumeEvent && d.action == HotkeyAction::None,
            "auto-repeat must be swallowed");
 
     // Quick release stays latched in TapOrHold mode
     d = tracker.processKey(rawLower, rawLower.normalize(), true, triggers,
-                           TriggerMode::TapOrHold, SessionPhase::Recording);
+                           TriggerMode::TapOrHold, SessionPhase::Recording,
+                           t0 + std::chrono::milliseconds(20));
     expect(d.consumeEvent && d.action == HotkeyAction::None,
            "quick tap release must stay latched");
+
+    // Rapid second press within 80ms debounce is swallowed (press + release)
+    d = tracker.processKey(rawLower, rawLower.normalize(), false, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Recording,
+                           t0 + std::chrono::milliseconds(50));
+    expect(d.consumeEvent && d.action == HotkeyAction::None,
+           "trigger bounce within 80ms must be debounced");
+    d = tracker.processKey(rawLower, rawLower.normalize(), true, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Recording,
+                           t0 + std::chrono::milliseconds(60));
+    expect(d.consumeEvent && d.action == HotkeyAction::None,
+           "debounced trigger release must be swallowed");
+
+    // Press after >= 80ms stops recording
+    d = tracker.processKey(rawLower, rawLower.normalize(), false, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Recording,
+                           t0 + std::chrono::milliseconds(100));
+    expect(d.consumeEvent && d.action == HotkeyAction::Stop,
+           "trigger press after debounce must stop recording");
 
     // Bare modifier chord interruption cancels and passes through
     tracker.reset();
     const fcitx::KeyList modTriggers{fcitx::Key("Alt_R")};
     const fcitx::Key altR("Alt_R");
     d = tracker.processKey(altR, altR.normalize(), false, modTriggers,
-                           TriggerMode::TapOrHold, SessionPhase::Idle);
+                           TriggerMode::TapOrHold, SessionPhase::Idle, t0);
     expect(d.consumeEvent && d.action == HotkeyAction::Start,
            "Alt_R starts recording");
     const fcitx::Key altT("Alt+t");
     d = tracker.processKey(altT, altT.normalize(), false, modTriggers,
-                           TriggerMode::TapOrHold, SessionPhase::Recording);
+                           TriggerMode::TapOrHold, SessionPhase::Recording,
+                           t0 + std::chrono::milliseconds(10));
     expect(!d.consumeEvent && d.action == HotkeyAction::Cancel,
            "Alt_R + T chord must cancel and pass through");
 
-    // Finalizing: Escape cancels and consumes; pure modifier is ignored;
-    // manual typing cancels and passes through.
+    // Escape & Return swallow their subsequent key-release events
     tracker.reset();
     const fcitx::Key esc(FcitxKey_Escape);
     d = tracker.processKey(esc, esc.normalize(), false, triggers,
-                           TriggerMode::TapOrHold, SessionPhase::Finalizing);
+                           TriggerMode::TapOrHold, SessionPhase::Recording, t0);
     expect(d.consumeEvent && d.action == HotkeyAction::Cancel,
-           "Escape during Finalizing must cancel and consume");
+           "Escape during Recording must cancel and consume");
+    d = tracker.processKey(esc, esc.normalize(), true, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Idle,
+                           t0 + std::chrono::milliseconds(10));
+    expect(d.consumeEvent && d.action == HotkeyAction::None,
+           "Escape release must be swallowed");
 
+    const fcitx::Key ret(FcitxKey_Return);
+    d = tracker.processKey(ret, ret.normalize(), false, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Recording, t0);
+    expect(d.consumeEvent && d.action == HotkeyAction::Stop,
+           "Return during Recording must stop and consume");
+    d = tracker.processKey(ret, ret.normalize(), true, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Finalizing,
+                           t0 + std::chrono::milliseconds(10));
+    expect(d.consumeEvent && d.action == HotkeyAction::None,
+           "Return release must be swallowed");
+
+    // Recording & Finalizing share unified non-modifier cancellation
     const fcitx::Key ctrl(FcitxKey_Control_L);
-    d = tracker.processKey(ctrl, ctrl.normalize(), false, triggers,
-                           TriggerMode::TapOrHold, SessionPhase::Finalizing);
-    expect(!d.consumeEvent && d.action == HotkeyAction::None,
-           "pure modifier during Finalizing must not cancel");
-
     const fcitx::Key letterA(FcitxKey_a);
-    d = tracker.processKey(letterA, letterA.normalize(), false, triggers,
-                           TriggerMode::TapOrHold, SessionPhase::Finalizing);
-    expect(!d.consumeEvent && d.action == HotkeyAction::Cancel,
-           "typing key during Finalizing must cancel and pass through");
-
+    const fcitx::Key left(FcitxKey_Left);
     const fcitx::Key bs(FcitxKey_BackSpace);
-    d = tracker.processKey(bs, bs.normalize(), false, triggers,
-                           TriggerMode::TapOrHold, SessionPhase::Finalizing);
-    expect(!d.consumeEvent && d.action == HotkeyAction::Cancel,
-           "BackSpace during Finalizing must cancel and pass through");
+    for (SessionPhase phase :
+         {SessionPhase::Recording, SessionPhase::Finalizing}) {
+        tracker.reset();
+        d = tracker.processKey(esc, esc.normalize(), false, triggers,
+                               TriggerMode::TapOrHold, phase, t0);
+        expect(d.consumeEvent && d.action == HotkeyAction::Cancel,
+               "Escape during active phase must cancel and consume");
+        d = tracker.processKey(ctrl, ctrl.normalize(), false, triggers,
+                               TriggerMode::TapOrHold, phase, t0);
+        expect(!d.consumeEvent && d.action == HotkeyAction::None,
+               "pure modifier during active phase must not cancel");
+        for (const fcitx::Key &k : {letterA, left, bs}) {
+            d = tracker.processKey(k, k.normalize(), false, triggers,
+                                   TriggerMode::TapOrHold, phase, t0);
+            expect(!d.consumeEvent && d.action == HotkeyAction::Cancel,
+                   "non-modifier key during active phase must cancel and pass through");
+        }
+    }
 
     std::cout << "[PASS] testHotkeyTracker\n";
 }
@@ -380,7 +425,7 @@ void testVoiceAddonFlows() {
                    "Doubao session must not receive AgyCli proxy_url");
         }
     });
-    runner.add(40, [&]() {
+    runner.add(90, [&]() {
         expect(icPreedit.lastPreedit == "你好",
                "Preedit-capable IC must show streaming ClientPreedit");
         expect(icPreedit.inputPanel().auxUp().toString() == "Composing",
@@ -391,7 +436,7 @@ void testVoiceAddonFlows() {
         fcitx::KeyEvent rel2(&icPreedit, trigger, true);
         addon.handleKeyEvent(rel2);
     });
-    runner.add(40, [&]() {
+    runner.add(60, [&]() {
         expect(!addon.isRecording() && !addon.isFinalizing(),
                "addon must return to Idle after Final");
         expect(icPreedit.lastPreedit.empty(),
@@ -403,13 +448,13 @@ void testVoiceAddonFlows() {
     });
 
     // 2. Non-Preedit IC: ClientPreedit stays empty, AuxUp shows partial text
-    runner.add(10, [&]() {
+    runner.add(90, [&]() {
         fcitx::KeyEvent press1(&icNoPreedit, trigger, false);
         addon.handleKeyEvent(press1);
         fcitx::KeyEvent rel1(&icNoPreedit, trigger, true);
         addon.handleKeyEvent(rel1);
     });
-    runner.add(40, [&]() {
+    runner.add(90, [&]() {
         expect(icNoPreedit.lastPreedit.empty(),
                "Non-Preedit IC must keep ClientPreedit empty");
         expect(icNoPreedit.inputPanel().auxUp().toString() == "Composing: 你好",
@@ -420,7 +465,7 @@ void testVoiceAddonFlows() {
         fcitx::KeyEvent rel2(&icNoPreedit, trigger, true);
         addon.handleKeyEvent(rel2);
     });
-    runner.add(40, [&]() {
+    runner.add(60, [&]() {
         expect(icNoPreedit.inputPanel().auxUp().toString().empty(),
                "Non-Preedit AuxUp must be cleared on Final");
         expect(icNoPreedit.committed == std::vector<std::string>{"你好世界。"},
@@ -428,7 +473,7 @@ void testVoiceAddonFlows() {
     });
 
     // 3. Hold-to-Talk with auto-repeat immunity
-    runner.add(10, [&]() {
+    runner.add(90, [&]() {
         fcitx::KeyEvent press(&icHold, trigger, false);
         addon.handleKeyEvent(press);
         expect(addon.isRecording(), "press starts recording");
@@ -445,7 +490,7 @@ void testVoiceAddonFlows() {
         fcitx::KeyEvent release(&icHold, trigger, true);
         addon.handleKeyEvent(release);
     });
-    runner.add(40, [&]() {
+    runner.add(60, [&]() {
         expect(!addon.isRecording(),
                "releasing after hold threshold must stop recording");
         expect(icHold.committed == std::vector<std::string>{"你好世界。"},
@@ -453,14 +498,14 @@ void testVoiceAddonFlows() {
     });
 
     // 4. Escape cancel + stale session event rejection
-    runner.add(10, [&]() {
+    runner.add(90, [&]() {
         fcitx::KeyEvent press(&icCancel, trigger, false);
         addon.handleKeyEvent(press);
         staleSid = addon.activeSessionId();
         std::scoped_lock lock(asrState->mutex);
         staleCb = asrState->lastCallback;
     });
-    runner.add(30, [&]() {
+    runner.add(90, [&]() {
         expect(addon.isRecording(), "recording active before Escape");
         fcitx::KeyEvent esc(&icCancel, fcitx::Key(FcitxKey_Escape), false);
         addon.handleKeyEvent(esc);
@@ -471,6 +516,10 @@ void testVoiceAddonFlows() {
                "Escape must clear ClientPreedit");
         expect(icCancel.inputPanel().auxUp().toString().empty(),
                "Escape must clear AuxUp");
+        fcitx::KeyEvent escRel(&icCancel, fcitx::Key(FcitxKey_Escape), true);
+        addon.handleKeyEvent(escRel);
+        expect(escRel.filtered() && escRel.accepted(),
+               "Escape release must be swallowed");
         if (staleCb) {
             staleCb(AsrEvent{staleSid, AsrEventKind::Final, "SHOULD_IGNORE"});
         }
@@ -483,14 +532,14 @@ void testVoiceAddonFlows() {
     // 5. Finalizing cancelled by Escape suppresses late Final
     TestInputContext icFinEsc(instance);
     icFinEsc.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(10, [&]() {
+    runner.add(90, [&]() {
         asrState->autoEmitFinalOnStop.store(false);
         fcitx::KeyEvent press1(&icFinEsc, trigger, false);
         addon.handleKeyEvent(press1);
         fcitx::KeyEvent rel1(&icFinEsc, trigger, true);
         addon.handleKeyEvent(rel1);
     });
-    runner.add(40, [&]() {
+    runner.add(90, [&]() {
         fcitx::KeyEvent press2(&icFinEsc, trigger, false);
         addon.handleKeyEvent(press2);
         fcitx::KeyEvent rel2(&icFinEsc, trigger, true);
@@ -522,13 +571,13 @@ void testVoiceAddonFlows() {
     // 6. Finalizing cancelled by manual typing passes key through & suppresses late Final
     TestInputContext icFinType(instance);
     icFinType.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(10, [&]() {
+    runner.add(90, [&]() {
         fcitx::KeyEvent press1(&icFinType, trigger, false);
         addon.handleKeyEvent(press1);
         fcitx::KeyEvent rel1(&icFinType, trigger, true);
         addon.handleKeyEvent(rel1);
     });
-    runner.add(40, [&]() {
+    runner.add(90, [&]() {
         fcitx::KeyEvent press2(&icFinType, trigger, false);
         addon.handleKeyEvent(press2);
         fcitx::KeyEvent rel2(&icFinType, trigger, true);
@@ -563,7 +612,7 @@ void testVoiceAddonFlows() {
     icFocusA.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
     TestInputContext icFocusB(instance);
     icFocusB.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(10, [&]() {
+    runner.add(90, [&]() {
         asrState->autoEmitFinalOnStop.store(false);
         addon.handleFocusIn(&icFocusA);
         fcitx::KeyEvent press1(&icFocusA, trigger, false);
@@ -571,7 +620,7 @@ void testVoiceAddonFlows() {
         fcitx::KeyEvent rel1(&icFocusA, trigger, true);
         addon.handleKeyEvent(rel1);
     });
-    runner.add(40, [&]() {
+    runner.add(90, [&]() {
         fcitx::KeyEvent press2(&icFocusA, trigger, false);
         addon.handleKeyEvent(press2);
         fcitx::KeyEvent rel2(&icFocusA, trigger, true);
@@ -598,8 +647,8 @@ void testVoiceAddonFlows() {
                "late Final after focus switch must not commit to either IC");
     });
 
-    // 8. Focus switch during Recording then stop cancels cleanly
-    runner.add(10, [&]() {
+    // 8. Focus switch during Recording (even FocusIn(B) without FocusOut(A)) cancels cleanly
+    runner.add(90, [&]() {
         asrState->autoEmitFinalOnStop.store(true);
         addon.handleFocusIn(&icFocusA);
         fcitx::KeyEvent press1(&icFocusA, trigger, false);
@@ -607,35 +656,30 @@ void testVoiceAddonFlows() {
         fcitx::KeyEvent rel1(&icFocusA, trigger, true);
         addon.handleKeyEvent(rel1);
     });
-    runner.add(40, [&]() {
-        addon.handleFocusOut(&icFocusA);
+    runner.add(90, [&]() {
         addon.handleFocusIn(&icFocusB);
-        expect(icFocusA.lastPreedit.empty(),
-               "focusOut during Recording must clear UI on original IC");
-        fcitx::KeyEvent press2(&icFocusB, trigger, false);
-        addon.handleKeyEvent(press2);
-        fcitx::KeyEvent rel2(&icFocusB, trigger, true);
-        addon.handleKeyEvent(rel2);
         expect(!addon.isRecording() && !addon.isFinalizing(),
-               "stopping after focusOut must cancel instead of finalizing");
+               "FocusIn(B) without FocusOut(A) must cancel Recording");
+        expect(icFocusA.lastPreedit.empty(),
+               "FocusIn(B) must clear UI on original IC");
     });
     runner.add(30, [&]() {
         expect(icFocusA.committed.empty() && icFocusB.committed.empty(),
-               "stopping unfocused IC must not commit to either IC");
+               "cancelled session on FocusIn(B) must not commit");
     });
 
     // 9. Client InputContextReset (e.g., arrow key / click) cancels active session
     // so re-activating starts fresh instead of committing the previous text.
     TestInputContext icReset(instance);
     icReset.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(10, [&]() {
+    runner.add(90, [&]() {
         asrState->autoEmitFinalOnStop.store(true);
         fcitx::KeyEvent press1(&icReset, trigger, false);
         addon.handleKeyEvent(press1);
         fcitx::KeyEvent rel1(&icReset, trigger, true);
         addon.handleKeyEvent(rel1);
     });
-    runner.add(40, [&]() {
+    runner.add(90, [&]() {
         expect(icReset.lastPreedit == "你好",
                "reset test must have active preedit before reset");
         addon.handleReset(&icReset);
@@ -646,7 +690,8 @@ void testVoiceAddonFlows() {
                "InputContextReset must clear UI");
         expect(icReset.committed.empty(),
                "InputContextReset must not commit previous recognition");
-
+    });
+    runner.add(90, [&]() {
         // Re-activating starts a fresh recording instead of stopping/committing old one.
         asrState->autoEmitFinalOnStop.store(false);
         fcitx::KeyEvent press2(&icReset, trigger, false);
@@ -656,7 +701,7 @@ void testVoiceAddonFlows() {
         expect(addon.isRecording(),
                "trigger after reset must start a new recording session");
     });
-    runner.add(40, [&]() {
+    runner.add(90, [&]() {
         expect(icReset.committed.empty(),
                "re-activating after reset must not commit previous text");
 
@@ -682,6 +727,108 @@ void testVoiceAddonFlows() {
         asrState->autoEmitFinalOnStop.store(true);
         expect(icReset.committed.empty(),
                "late Final after reset in Finalizing must not commit");
+    });
+
+    // 10. Password / Disable ICs ignore trigger hotkey
+    TestInputContext icPassword(instance);
+    icPassword.setCapabilityFlags(fcitx::CapabilityFlag::Password);
+    TestInputContext icDisable(instance);
+    icDisable.setCapabilityFlags(fcitx::CapabilityFlag::Disable);
+    runner.add(90, [&]() {
+        fcitx::KeyEvent pressPw(&icPassword, trigger, false);
+        addon.handleKeyEvent(pressPw);
+        expect(!pressPw.filtered() && !pressPw.accepted(),
+               "Password IC must not consume trigger hotkey");
+        expect(!addon.isRecording(), "Password IC must not start recording");
+
+        fcitx::KeyEvent pressDis(&icDisable, trigger, false);
+        addon.handleKeyEvent(pressDis);
+        expect(!pressDis.filtered() && !pressDis.accepted(),
+               "Disable IC must not consume trigger hotkey");
+        expect(!addon.isRecording(), "Disable IC must not start recording");
+    });
+
+    // 11. Pre-existing InputPanel state is cleared on startRecording,
+    // and arrow / letter key during Recording cancels cleanly and passes through.
+    TestInputContext icPanel(instance);
+    icPanel.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    runner.add(90, [&]() {
+        icPanel.inputPanel().setPreedit(fcitx::Text("pinyin"));
+        icPanel.inputPanel().setAuxDown(fcitx::Text("cand"));
+        fcitx::KeyEvent press(&icPanel, trigger, false);
+        addon.handleKeyEvent(press);
+        fcitx::KeyEvent rel(&icPanel, trigger, true);
+        addon.handleKeyEvent(rel);
+        expect(addon.isRecording(), "icPanel must start recording");
+        expect(icPanel.inputPanel().preedit().empty() &&
+                   icPanel.inputPanel().auxDown().empty(),
+               "startRecording must reset pre-existing InputPanel state");
+
+        fcitx::KeyEvent arrow(&icPanel, fcitx::Key(FcitxKey_Left), false);
+        addon.handleKeyEvent(arrow);
+        expect(!arrow.filtered() && !arrow.accepted(),
+               "arrow key during Recording must pass through");
+        expect(!addon.isRecording() && !addon.isFinalizing(),
+               "arrow key during Recording must cancel immediately");
+    });
+
+    // 12. Long non-Preedit AuxUp preview truncates with "..." and invalid UTF-8 is sanitized
+    runner.add(90, [&]() {
+        fcitx::KeyEvent press(&icNoPreedit, trigger, false);
+        addon.handleKeyEvent(press);
+        fcitx::KeyEvent rel(&icNoPreedit, trigger, true);
+        addon.handleKeyEvent(rel);
+        staleSid = addon.activeSessionId();
+        std::scoped_lock lock(asrState->mutex);
+        staleCb = asrState->lastCallback;
+    });
+    runner.add(50, [&]() {
+        std::string longCjk;
+        for (int i = 0; i < 40; ++i) {
+            longCjk += "中";
+        }
+        longCjk.push_back(static_cast<char>(0xFF)); // invalid UTF-8 byte
+        staleCb(AsrEvent{staleSid, AsrEventKind::Partial, longCjk});
+    });
+    runner.add(30, [&]() {
+        const std::string aux = icNoPreedit.inputPanel().auxUp().toString();
+        expect(aux.find("...") != std::string::npos,
+               "long non-Preedit AuxUp must be truncated with ellipsis");
+        expect(fcitx::utf8::validate(aux),
+               "sanitized AuxUp must be valid UTF-8");
+        staleCb(AsrEvent{staleSid, AsrEventKind::Final,
+                         std::string("ok\xFF" "done", 7)});
+    });
+    runner.add(30, [&]() {
+        expect(!icNoPreedit.committed.empty() &&
+                   icNoPreedit.committed.back() == "okdone",
+               "invalid UTF-8 bytes must be stripped from committed text");
+    });
+
+    // 13. Cancelling during the 150ms tail window aborts cleanly without committing
+    TestInputContext icTail(instance);
+    icTail.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    runner.add(90, [&]() {
+        fcitx::KeyEvent press1(&icTail, trigger, false);
+        addon.handleKeyEvent(press1);
+        fcitx::KeyEvent rel1(&icTail, trigger, true);
+        addon.handleKeyEvent(rel1);
+    });
+    runner.add(90, [&]() {
+        fcitx::KeyEvent press2(&icTail, trigger, false);
+        addon.handleKeyEvent(press2);
+        fcitx::KeyEvent rel2(&icTail, trigger, true);
+        addon.handleKeyEvent(rel2);
+        expect(addon.isFinalizing(), "must enter Finalizing tail window");
+        expect(icTail.committed.empty(),
+               "must not commit immediately during 150ms tail window");
+        fcitx::KeyEvent esc(&icTail, fcitx::Key(FcitxKey_Escape), false);
+        addon.handleKeyEvent(esc);
+        expect(!addon.isFinalizing(), "Escape cancels during tail window");
+    });
+    runner.add(60, [&]() {
+        expect(icTail.committed.empty(),
+               "cancelled tail window must never commit");
     });
 
     runner.run();

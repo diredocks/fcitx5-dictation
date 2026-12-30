@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -34,6 +35,7 @@ struct CaptureOptions {
 struct CaptureCallbacks {
     std::function<void(uint64_t sessionId, float rms)> onLevel;
     std::function<void(uint64_t sessionId)> onSilenceTimeout;
+    std::function<void(uint64_t sessionId)> onStopped;
     std::function<void(uint64_t sessionId, std::string error)> onError;
 };
 
@@ -53,13 +55,16 @@ public:
 
     void start(uint64_t sessionId, std::shared_ptr<PcmRingBuffer> buffer,
                CaptureOptions options, CaptureCallbacks callbacks);
-    void stop();
+    /// Stops recording. When tailMs > 0, drains that many milliseconds of
+    /// trailing 10ms frames before marking the buffer EOF and invoking onStopped.
+    void stop(int tailMs = 0);
     void cancel();
 
 private:
     AsyncWorker worker_;
     AudioStreamFactory factory_;
     std::shared_ptr<PcmRingBuffer> buffer_;
+    std::shared_ptr<std::atomic<int>> tailFrames_;
 };
 
 } // namespace fcitx::voice

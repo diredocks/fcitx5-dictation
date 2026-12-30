@@ -86,6 +86,7 @@ void reportError(const std::shared_ptr<PcmRingBuffer> &buffer,
 }
 
 void runCaptureLoop(uint64_t sessionId, std::shared_ptr<PcmRingBuffer> buffer,
+                    std::shared_ptr<std::atomic<int>> tailFrames,
                     const AudioStreamFactory &factory,
                     const CaptureOptions &options,
                     const CaptureCallbacks &callbacks, std::stop_token st) {
@@ -105,6 +106,11 @@ void runCaptureLoop(uint64_t sessionId, std::shared_ptr<PcmRingBuffer> buffer,
     int frameCount = 0;
 
     while (!st.stop_requested()) {
+        const int remaining =
+            tailFrames ? tailFrames->load(std::memory_order_acquire) : -1;
+        if (remaining == 0) {
+            break;
+        }
         if (!backend->readFrame(frame, error)) {
             if (st.stop_requested()) {
                 break;
@@ -116,6 +122,11 @@ void runCaptureLoop(uint64_t sessionId, std::shared_ptr<PcmRingBuffer> buffer,
 
         if (buffer) {
             buffer->write(frame);
+        }
+
+        if (remaining > 0) {
+            tailFrames->fetch_sub(1, std::memory_order_acq_rel);
+            continue;
         }
 
         const float rms = computeRms(frame);
@@ -133,6 +144,9 @@ void runCaptureLoop(uint64_t sessionId, std::shared_ptr<PcmRingBuffer> buffer,
 
     if (buffer) {
         buffer->markEof();
+    }
+    if (!st.stop_requested() && callbacks.onStopped) {
+        callbacks.onStopped(sessionId);
     }
 }
 
@@ -156,9 +170,10 @@ void PulseCapture::start(uint64_t sessionId,
                          std::shared_ptr<PcmRingBuffer> buffer,
                          CaptureOptions options, CaptureCallbacks callbacks) {
     buffer_ = std::move(buffer);
-    auto task = [sessionId, buf = buffer_, factory = factory_, options,
-                 callbacks](std::stop_token st) {
-        runCaptureLoop(sessionId, buf, factory, options, callbacks, st);
+    tailFrames_ = std::make_shared<std::atomic<int>>(-1);
+    auto task = [sessionId, buf = buffer_, tail = tailFrames_,
+                 factory = factory_, options, callbacks](std::stop_token st) {
+        runCaptureLoop(sessionId, buf, tail, factory, options, callbacks, st);
     };
     auto onError = [sessionId, buf = buffer_, callbacks](std::string err) {
         if (buf) {
@@ -171,12 +186,28 @@ void PulseCapture::start(uint64_t sessionId,
     worker_.start(std::move(task), std::move(onError));
 }
 
-void PulseCapture::stop() {
-    buffer_.reset();
+void PulseCapture::stop(int tailMs) {
+    if (tailMs > 0 && tailFrames_) {
+        const int frames = (tailMs + kFrameMs - 1) / kFrameMs;
+        tailFrames_->store(frames, std::memory_order_release);
+        return;
+    }
+    if (tailFrames_) {
+        tailFrames_->store(0, std::memory_order_release);
+        tailFrames_.reset();
+    }
+    if (buffer_) {
+        buffer_->markEof();
+        buffer_.reset();
+    }
     worker_.stop();
 }
 
 void PulseCapture::cancel() {
+    if (tailFrames_) {
+        tailFrames_->store(0, std::memory_order_release);
+        tailFrames_.reset();
+    }
     if (buffer_) {
         buffer_->abort();
         buffer_.reset();
