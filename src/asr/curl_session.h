@@ -2,9 +2,15 @@
 
 #include <curl/curl.h>
 
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace fcitx::voice {
 
@@ -45,5 +51,48 @@ struct CurlCommonConfig {
 
 /// Always sets CURLOPT_NOSIGNAL = 1L, timeouts, and optional proxy/noproxy.
 void applyCurlCommonConfig(CURL *curl, const CurlCommonConfig &config);
+
+struct CurlStopContext {
+    std::stop_token stopToken;
+    std::chrono::steady_clock::time_point deadline =
+        std::chrono::steady_clock::time_point::max();
+};
+
+/// Installs an xferinfo callback so curl_easy_perform() aborts promptly when
+/// stopToken is requested or deadline expires.
+void applyCurlStopToken(CURL *curl, CurlStopContext &ctx);
+
+/// URL-encodes value using libcurl's curl_easy_escape with RAII cleanup.
+std::string curlUrlEncode(CURL *curl, std::string_view value);
+
+struct HttpPostResult {
+    long statusCode = 0;
+    std::string body;
+};
+
+/// Executes a bounded binary HTTP POST using CURLOPT_POSTFIELDSIZE_LARGE.
+bool curlHttpPost(std::string_view url, std::span<const uint8_t> body,
+                  const CurlHeaderList &headers, const CurlCommonConfig &config,
+                  std::stop_token st, HttpPostResult &out, std::string &error,
+                  std::size_t maxResponseBytes = 1024U * 1024U);
+
+/// Single-threaded non-blocking WebSocket client over libcurl CONNECT_ONLY=2.
+class CurlWebSocket {
+public:
+    enum class RecvStatus { Message, Again, Closed, Error };
+
+    bool connect(const std::string &url, const CurlHeaderList &headers,
+                 const CurlCommonConfig &config, long handshakeTimeoutMs,
+                 std::stop_token st, std::string &error);
+    bool waitSocket(short events, int timeoutMs) const;
+    bool sendBinary(std::span<const uint8_t> payload, std::stop_token st,
+                    std::string &error);
+    RecvStatus recvNextBinary(std::vector<uint8_t> &out, std::string &error);
+    void closeGracefully() noexcept;
+
+private:
+    UniqueCurl curl_;
+    curl_socket_t sockfd_ = CURL_SOCKET_BAD;
+};
 
 } // namespace fcitx::voice

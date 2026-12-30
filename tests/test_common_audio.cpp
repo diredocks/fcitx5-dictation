@@ -2,10 +2,12 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <sys/stat.h>
 #include <thread>
 #include <vector>
 
@@ -15,6 +17,7 @@
 #include "common/async_worker.h"
 #include "common/capsule_protocol.h"
 #include "common/fd.h"
+#include "common/file_utils.h"
 #include "common/ring_buffer.h"
 
 namespace {
@@ -68,6 +71,45 @@ void testFdAndScopeExit() {
            "createDatagramSocketPair must succeed");
     expect(parent.valid() && child.valid(), "socketpair fds must be valid");
     std::cout << "[PASS] testFdAndScopeExit\n";
+}
+
+void testFileUtils() {
+    const auto dir =
+        std::filesystem::temp_directory_path() /
+        ("fcitx5_voice_fu_" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch()
+                            .count()));
+    auto cleanup = makeScopeExit([&dir]() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    });
+
+    const auto file = dir / "sub/secret.txt";
+    std::string err;
+    expect(writeFileAtomic(file, "hello", 0600, err),
+           "writeFileAtomic must succeed");
+    struct stat st{};
+    expect(::stat(file.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600,
+           "writeFileAtomic must apply requested mode");
+    std::string readBack;
+    expect(readTextFile(file, readBack, err) && readBack == "hello",
+           "readTextFile roundtrip mismatch");
+
+    FileLock lock1;
+    std::stop_source ss;
+    expect(lock1.acquire(dir / "test.lock", std::chrono::milliseconds(200),
+                         ss.get_token(), err),
+           "FileLock acquire must succeed");
+    FileLock lock2;
+    expect(!lock2.acquire(dir / "test.lock", std::chrono::milliseconds(60),
+                          ss.get_token(), err),
+           "contended FileLock must time out");
+    lock1.release();
+    expect(lock2.acquire(dir / "test.lock", std::chrono::milliseconds(200),
+                         ss.get_token(), err),
+           "FileLock must succeed after release");
+    std::cout << "[PASS] testFileUtils\n";
 }
 
 void testCapsuleProtocol() {
@@ -241,12 +283,18 @@ void testPulseCaptureAndAsrSkeletons() {
            "PulseCapture must emit one silence timeout");
     expect(errors.load() == 0, "unexpected capture error");
 
-    // Verify both skeleton ASR providers share StreamingAsrBase lifecycle
-    for (AsrEngine engine : {AsrEngine::DoubaoIme, AsrEngine::AgyCli}) {
+    // Verify AgyCli skeleton shares StreamingAsrBase lifecycle offline, and
+    // DoubaoIme factory returns a live provider instance.
+    {
+        auto doubao = createAsrProvider(AsrEngine::DoubaoIme, reaper);
+        expect(doubao != nullptr,
+               "createAsrProvider(DoubaoIme) must return non-null");
+    }
+    {
         auto asrBuf = std::make_shared<PcmRingBuffer>();
         std::atomic<bool> sawReady{false};
         std::atomic<bool> sawFinal{false};
-        auto provider = createAsrProvider(engine, reaper);
+        auto provider = createAsrProvider(AsrEngine::AgyCli, reaper);
         AsrSessionParams params;
         params.session_id = 7;
         provider->start(params, asrBuf, [&](AsrEvent ev) {
@@ -260,7 +308,7 @@ void testPulseCaptureAndAsrSkeletons() {
         provider->stop();
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         expect(sawReady.load() && sawFinal.load(),
-               "skeleton ASR provider must emit Ready and Final");
+               "skeleton AgyCli provider must emit Ready and Final");
     }
 
     std::cout << "[PASS] testPulseCaptureAndAsrSkeletons\n";
@@ -271,6 +319,7 @@ void testPulseCaptureAndAsrSkeletons() {
 int main() {
     try {
         testFdAndScopeExit();
+        testFileUtils();
         testCapsuleProtocol();
         testAsyncWorker();
         testRmsAndSilence();

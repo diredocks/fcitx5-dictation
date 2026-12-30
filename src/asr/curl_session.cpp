@@ -1,13 +1,56 @@
 #include "asr/curl_session.h"
 
+#include <algorithm>
+#include <array>
+#include <curl/websockets.h>
 #include <mutex>
+#include <poll.h>
+#include <thread>
 #include <utility>
 
 namespace fcitx::voice {
 
 namespace {
 
+using Clock = std::chrono::steady_clock;
+
+constexpr std::size_t kMaxWsMessageBytes = 4U * 1024U * 1024U;
+constexpr auto kSendTimeout = std::chrono::seconds(5);
+
 std::once_flag gCurlInitFlag;
+
+int curlStopXferInfoCallback(void *clientp, curl_off_t, curl_off_t, curl_off_t,
+                             curl_off_t) {
+    auto *ctx = static_cast<CurlStopContext *>(clientp);
+    if (!ctx) {
+        return 0;
+    }
+    if (ctx->stopToken.stop_requested()) {
+        return 1;
+    }
+    if (ctx->deadline != Clock::time_point::max() &&
+        Clock::now() >= ctx->deadline) {
+        return 1;
+    }
+    return 0;
+}
+
+struct WriteCtx {
+    std::string body;
+    std::size_t maxBytes = 0;
+};
+
+std::size_t writeCallback(char *ptr, std::size_t size, std::size_t nmemb,
+                          void *userdata) {
+    const std::size_t total = size * nmemb;
+    auto *ctx = static_cast<WriteCtx *>(userdata);
+    if (!ctx || !ptr || total == 0 ||
+        total > ctx->maxBytes || ctx->body.size() > ctx->maxBytes - total) {
+        return 0;
+    }
+    ctx->body.append(ptr, total);
+    return total;
+}
 
 } // namespace
 
@@ -71,6 +114,245 @@ void applyCurlCommonConfig(CURL *curl, const CurlCommonConfig &config) {
     if (!config.noProxy.empty()) {
         curl_easy_setopt(curl, CURLOPT_NOPROXY, config.noProxy.c_str());
     }
+}
+
+void applyCurlStopToken(CURL *curl, CurlStopContext &ctx) {
+    if (!curl) {
+        return;
+    }
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlStopXferInfoCallback);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &ctx);
+}
+
+std::string curlUrlEncode(CURL *curl, std::string_view value) {
+    if (!curl || value.empty()) {
+        return {};
+    }
+    char *escaped = curl_easy_escape(curl, value.data(),
+                                     static_cast<int>(value.size()));
+    if (!escaped) {
+        return std::string(value);
+    }
+    std::string result(escaped);
+    curl_free(escaped);
+    return result;
+}
+
+bool curlHttpPost(std::string_view url, std::span<const uint8_t> body,
+                  const CurlHeaderList &headers, const CurlCommonConfig &config,
+                  std::stop_token st, HttpPostResult &out, std::string &error,
+                  std::size_t maxResponseBytes) {
+    out = HttpPostResult{};
+    UniqueCurl curl = makeCurlEasy();
+    if (!curl) {
+        error = "Failed to initialize libcurl handle";
+        return false;
+    }
+
+    applyCurlCommonConfig(curl.get(), config);
+    CurlStopContext stopCtx{st, Clock::time_point::max()};
+    applyCurlStopToken(curl.get(), stopCtx);
+
+    const std::string urlStr(url);
+    WriteCtx writeCtx{{}, maxResponseBytes};
+    curl_easy_setopt(curl.get(), CURLOPT_URL, urlStr.c_str());
+    curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
+    curl_easy_setopt(curl.get(), CURLOPT_POST, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, body.data());
+    curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDSIZE_LARGE,
+                     static_cast<curl_off_t>(body.size()));
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, writeCallback);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &writeCtx);
+
+    const CURLcode rc = curl_easy_perform(curl.get());
+    if (rc != CURLE_OK) {
+        error = st.stop_requested()
+                    ? "HTTP request cancelled"
+                    : std::string("HTTP request failed: ") +
+                          curl_easy_strerror(rc);
+        return false;
+    }
+
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &out.statusCode);
+    out.body = std::move(writeCtx.body);
+    return true;
+}
+
+bool CurlWebSocket::connect(const std::string &url,
+                            const CurlHeaderList &headers,
+                            const CurlCommonConfig &config,
+                            long handshakeTimeoutMs, std::stop_token st,
+                            std::string &error) {
+    curl_ = makeCurlEasy();
+    if (!curl_) {
+        error = "Failed to initialize libcurl handle";
+        return false;
+    }
+
+    CurlCommonConfig connectCfg = config;
+    connectCfg.transferTimeoutMs = 0; // Handshake bounded by stopCtx deadline
+    applyCurlCommonConfig(curl_.get(), connectCfg);
+
+    CurlStopContext stopCtx;
+    stopCtx.stopToken = st;
+    if (handshakeTimeoutMs > 0) {
+        stopCtx.deadline =
+            Clock::now() + std::chrono::milliseconds(handshakeTimeoutMs);
+    }
+    applyCurlStopToken(curl_.get(), stopCtx);
+
+    curl_easy_setopt(curl_.get(), CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl_.get(), CURLOPT_HTTPHEADER, headers.get());
+    curl_easy_setopt(curl_.get(), CURLOPT_CONNECT_ONLY, 2L);
+
+    const CURLcode rc = curl_easy_perform(curl_.get());
+    if (rc != CURLE_OK) {
+        error = st.stop_requested()
+                    ? "WebSocket connection cancelled"
+                    : std::string("WebSocket connect failed: ") +
+                          curl_easy_strerror(rc);
+        curl_.reset();
+        return false;
+    }
+
+    curl_easy_setopt(curl_.get(), CURLOPT_NOPROGRESS, 1L);
+    curl_easy_setopt(curl_.get(), CURLOPT_XFERINFOFUNCTION, nullptr);
+    curl_easy_setopt(curl_.get(), CURLOPT_XFERINFODATA, nullptr);
+
+    curl_socket_t sock = CURL_SOCKET_BAD;
+    if (curl_easy_getinfo(curl_.get(), CURLINFO_ACTIVESOCKET, &sock) ==
+        CURLE_OK) {
+        sockfd_ = sock;
+    }
+    return true;
+}
+
+bool CurlWebSocket::waitSocket(short events, int timeoutMs) const {
+    if (sockfd_ == CURL_SOCKET_BAD) {
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(std::min(timeoutMs, 10)));
+        return false;
+    }
+    struct pollfd pfd{};
+    pfd.fd = static_cast<int>(sockfd_);
+    pfd.events = events;
+    return ::poll(&pfd, 1, timeoutMs) > 0;
+}
+
+bool CurlWebSocket::sendBinary(std::span<const uint8_t> payload,
+                               std::stop_token st, std::string &error) {
+    if (!curl_) {
+        error = "WebSocket is not connected";
+        return false;
+    }
+    const auto deadline = Clock::now() + kSendTimeout;
+    std::size_t offset = 0;
+    while (offset < payload.size()) {
+        if (st.stop_requested()) {
+            error = "Cancelled";
+            return false;
+        }
+        std::size_t sent = 0;
+        const CURLcode rc =
+            curl_ws_send(curl_.get(), payload.data() + offset,
+                         payload.size() - offset, &sent, 0, CURLWS_BINARY);
+        if (rc == CURLE_OK && sent > 0) {
+            offset += sent;
+            continue;
+        }
+        if (rc == CURLE_AGAIN || (rc == CURLE_OK && sent == 0)) {
+            if (Clock::now() >= deadline) {
+                error = "WebSocket send timed out";
+                return false;
+            }
+            waitSocket(POLLOUT, 50);
+            continue;
+        }
+        error = std::string("WebSocket send failed: ") + curl_easy_strerror(rc);
+        return false;
+    }
+    return true;
+}
+
+CurlWebSocket::RecvStatus
+CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::string &error) {
+    out.clear();
+    if (!curl_) {
+        return RecvStatus::Closed;
+    }
+
+    std::array<uint8_t, 8192> chunk{};
+    std::vector<uint8_t> message;
+    bool inMessage = false;
+    bool isBinary = false;
+
+    while (true) {
+        std::size_t received = 0;
+        const struct curl_ws_frame *meta = nullptr;
+        const CURLcode rc = curl_ws_recv(curl_.get(), chunk.data(),
+                                         chunk.size(), &received, &meta);
+        if (rc == CURLE_AGAIN) {
+            if (inMessage) {
+                waitSocket(POLLIN, 20);
+                continue;
+            }
+            return RecvStatus::Again;
+        }
+        if (rc == CURLE_GOT_NOTHING) {
+            return RecvStatus::Closed;
+        }
+        if (rc != CURLE_OK) {
+            error =
+                std::string("WebSocket recv failed: ") + curl_easy_strerror(rc);
+            return RecvStatus::Error;
+        }
+        if (!meta) {
+            if (received == 0) {
+                return RecvStatus::Closed;
+            }
+            continue;
+        }
+        if (meta->flags & CURLWS_CLOSE) {
+            return RecvStatus::Closed;
+        }
+        if (meta->flags & (CURLWS_PING | CURLWS_PONG)) {
+            continue;
+        }
+
+        if (!inMessage) {
+            isBinary = (meta->flags & CURLWS_BINARY) != 0;
+            inMessage = true;
+            message.clear();
+        }
+        if (isBinary && received > 0) {
+            if (message.size() + received > kMaxWsMessageBytes) {
+                error = "WebSocket message exceeds 4 MB";
+                return RecvStatus::Error;
+            }
+            message.insert(message.end(), chunk.data(),
+                           chunk.data() + received);
+        }
+        if (meta->bytesleft == 0 && !(meta->flags & CURLWS_CONT)) {
+            if (isBinary) {
+                out = std::move(message);
+                return RecvStatus::Message;
+            }
+            inMessage = false;
+            isBinary = false;
+            message.clear();
+        }
+    }
+}
+
+void CurlWebSocket::closeGracefully() noexcept {
+    if (!curl_) {
+        return;
+    }
+    std::size_t sent = 0;
+    curl_ws_send(curl_.get(), "", 0, &sent, 0, CURLWS_CLOSE);
+    curl_.reset();
+    sockfd_ = CURL_SOCKET_BAD;
 }
 
 } // namespace fcitx::voice

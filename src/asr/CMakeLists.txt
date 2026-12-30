@@ -1,7 +1,9 @@
 add_library(voice_asr STATIC
     asr_provider.cpp
     curl_session.cpp
-    doubao_ime_provider.cpp
+    doubao/identity.cpp
+    doubao/codec.cpp
+    doubao/provider.cpp
     agy_cli_provider.cpp
 )
 

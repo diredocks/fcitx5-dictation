@@ -17,3 +17,16 @@ target_link_libraries(test_addon PRIVATE
     voice_compile_warnings
 )
 add_test(NAME test_addon COMMAND test_addon)
+
+add_executable(test_doubao_ime
+    test_doubao_ime.cpp
+)
+target_link_libraries(test_doubao_ime PRIVATE
+    voice_asr
+    voice_common
+    voice_compile_warnings
+    OpenSSL::Crypto
+    ZLIB::ZLIB
+    nlohmann_json::nlohmann_json
+)
+add_test(NAME test_doubao_ime COMMAND test_doubao_ime)

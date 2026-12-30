@@ -33,8 +33,6 @@ void StreamingAsrBase::stop() {
     if (buffer_) {
         buffer_->markEof();
     }
-    worker_.stop();
-    buffer_.reset();
 }
 
 void StreamingAsrBase::cancel() {
