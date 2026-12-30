@@ -360,8 +360,8 @@ void testHotkeyTracker() {
         for (const fcitx::Key &k : {letterA, left, bs}) {
             d = tracker.processKey(k, k.normalize(), false, triggers,
                                    TriggerMode::TapOrHold, phase, t0);
-            expect(!d.consumeEvent && d.action == HotkeyAction::Cancel,
-                   "non-modifier key during active phase must cancel and pass through");
+            expect(!d.consumeEvent && d.action == HotkeyAction::CommitAndStop,
+                   "non-modifier key during active phase must commit-and-stop and pass through");
         }
     }
 
@@ -597,14 +597,16 @@ void testVoiceAddonFlows() {
         expect(icFinType.lastPreedit.empty() &&
                    icFinType.inputPanel().auxUp().toString().empty(),
                "manual typing during Finalizing must clear UI");
+        expect(icFinType.committed == std::vector<std::string>{"你好"},
+               "manual typing during Finalizing must commit partial text");
         if (staleCb) {
             staleCb(AsrEvent{staleSid, AsrEventKind::Final, "LATE_TYPE"});
         }
     });
     runner.add(30, [&]() {
         asrState->autoEmitFinalOnStop.store(true);
-        expect(icFinType.committed.empty(),
-               "late Final after manual typing in Finalizing must not commit");
+        expect(icFinType.committed == std::vector<std::string>{"你好"},
+               "late Final after manual typing in Finalizing must not commit again");
     });
 
     // 7. Focus switch during Finalizing cancels and never commits to either IC
@@ -749,7 +751,7 @@ void testVoiceAddonFlows() {
     });
 
     // 11. Pre-existing InputPanel state is cleared on startRecording,
-    // and arrow / letter key during Recording cancels cleanly and passes through.
+    // and arrow key during Recording commits current partial text, stops, and passes through.
     TestInputContext icPanel(instance);
     icPanel.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
     runner.add(90, [&]() {
@@ -763,13 +765,21 @@ void testVoiceAddonFlows() {
         expect(icPanel.inputPanel().preedit().empty() &&
                    icPanel.inputPanel().auxDown().empty(),
                "startRecording must reset pre-existing InputPanel state");
-
+    });
+    runner.add(40, [&]() {
+        expect(icPanel.lastPreedit == "你好",
+               "icPanel must have active partial text before arrow key");
         fcitx::KeyEvent arrow(&icPanel, fcitx::Key(FcitxKey_Left), false);
         addon.handleKeyEvent(arrow);
         expect(!arrow.filtered() && !arrow.accepted(),
                "arrow key during Recording must pass through");
         expect(!addon.isRecording() && !addon.isFinalizing(),
-               "arrow key during Recording must cancel immediately");
+               "arrow key during Recording must stop immediately");
+        expect(icPanel.lastPreedit.empty() &&
+                   icPanel.inputPanel().auxUp().toString().empty(),
+               "arrow key during Recording must clear UI");
+        expect(icPanel.committed == std::vector<std::string>{"你好"},
+               "arrow key during Recording must commit partial text");
     });
 
     // 12. Long non-Preedit AuxUp preview truncates with "..." and invalid UTF-8 is sanitized

@@ -128,7 +128,7 @@ HotkeyDecision HotkeyTracker::handlePress(
     if (normalizedKey.isModifier() || rawIsModifier) {
         return {false, HotkeyAction::None};
     }
-    return {false, HotkeyAction::Cancel};
+    return {false, HotkeyAction::CommitAndStop};
 }
 
 } // namespace fcitx::voice

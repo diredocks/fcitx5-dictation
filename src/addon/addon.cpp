@@ -192,6 +192,9 @@ void VoiceAddon::handleKeyEvent(fcitx::KeyEvent &event) {
     case HotkeyAction::Cancel:
         cancelRecording();
         return;
+    case HotkeyAction::CommitAndStop:
+        finishSession(partialText_);
+        return;
     }
 }
 
@@ -332,7 +335,7 @@ void VoiceAddon::cancelRecording() {
     partialText_.clear();
 }
 
-void VoiceAddon::finishSession(const std::string &commitText) {
+void VoiceAddon::finishSession(std::string commitText) {
     activeSessionId_ = nextSessionId_++;
     finalizeTimer_.reset();
     state_ = SessionPhase::Idle;

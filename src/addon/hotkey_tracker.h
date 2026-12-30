@@ -9,7 +9,7 @@
 namespace fcitx::voice {
 
 enum class SessionPhase { Idle, Recording, Finalizing };
-enum class HotkeyAction { None, Start, Stop, Cancel };
+enum class HotkeyAction { None, Start, Stop, Cancel, CommitAndStop };
 
 struct HotkeyDecision {
     bool consumeEvent = false;

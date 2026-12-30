@@ -75,7 +75,7 @@ private:
     void startRecording(fcitx::InputContext *ic);
     void stopRecording(bool withTailDelay = true);
     void cancelRecording();
-    void finishSession(const std::string &commitText);
+    void finishSession(std::string commitText);
     void failSession(const std::string &errorText);
 
     void postWorkerEvent(WorkerEvent event);
