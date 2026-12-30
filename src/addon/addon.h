@@ -57,6 +57,8 @@ public:
     void setConfig(const fcitx::RawConfig &config) override;
 
     void handleKeyEvent(fcitx::KeyEvent &event);
+    void handleFocusIn(fcitx::InputContext *ic);
+    void handleFocusOut(fcitx::InputContext *ic);
 
     const VoiceConfig &config() const noexcept { return config_; }
     bool isRecording() const noexcept {
@@ -101,6 +103,7 @@ private:
     std::unique_ptr<fcitx::EventSourceTime> finalizeTimer_;
 
     fcitx::TrackableObjectReference<fcitx::InputContext> activeIC_;
+    bool activeICFocused_ = false;
     fcitx::TrackableObjectReference<fcitx::InputContext> lastFocusedIC_;
 
     SessionPhase state_ = SessionPhase::Idle;

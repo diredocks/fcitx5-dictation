@@ -558,6 +558,72 @@ void testVoiceAddonFlows() {
                "late Final after manual typing in Finalizing must not commit");
     });
 
+    // 7. Focus switch during Finalizing cancels and never commits to either IC
+    TestInputContext icFocusA(instance);
+    icFocusA.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    TestInputContext icFocusB(instance);
+    icFocusB.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    runner.add(10, [&]() {
+        asrState->autoEmitFinalOnStop.store(false);
+        addon.handleFocusIn(&icFocusA);
+        fcitx::KeyEvent press1(&icFocusA, trigger, false);
+        addon.handleKeyEvent(press1);
+        fcitx::KeyEvent rel1(&icFocusA, trigger, true);
+        addon.handleKeyEvent(rel1);
+    });
+    runner.add(40, [&]() {
+        fcitx::KeyEvent press2(&icFocusA, trigger, false);
+        addon.handleKeyEvent(press2);
+        fcitx::KeyEvent rel2(&icFocusA, trigger, true);
+        addon.handleKeyEvent(rel2);
+        expect(addon.isFinalizing(), "must enter Finalizing");
+        staleSid = addon.activeSessionId();
+        {
+            std::scoped_lock lock(asrState->mutex);
+            staleCb = asrState->lastCallback;
+        }
+        addon.handleFocusOut(&icFocusA);
+        addon.handleFocusIn(&icFocusB);
+        expect(!addon.isRecording() && !addon.isFinalizing(),
+               "focusOut during Finalizing must cancel immediately");
+        expect(icFocusA.lastPreedit.empty() &&
+                   icFocusA.inputPanel().auxUp().toString().empty(),
+               "focusOut during Finalizing must clear UI on original IC");
+        if (staleCb) {
+            staleCb(AsrEvent{staleSid, AsrEventKind::Final, "LATE_FOCUS"});
+        }
+    });
+    runner.add(30, [&]() {
+        expect(icFocusA.committed.empty() && icFocusB.committed.empty(),
+               "late Final after focus switch must not commit to either IC");
+    });
+
+    // 8. Focus switch during Recording then stop cancels cleanly
+    runner.add(10, [&]() {
+        asrState->autoEmitFinalOnStop.store(true);
+        addon.handleFocusIn(&icFocusA);
+        fcitx::KeyEvent press1(&icFocusA, trigger, false);
+        addon.handleKeyEvent(press1);
+        fcitx::KeyEvent rel1(&icFocusA, trigger, true);
+        addon.handleKeyEvent(rel1);
+    });
+    runner.add(40, [&]() {
+        addon.handleFocusOut(&icFocusA);
+        addon.handleFocusIn(&icFocusB);
+        expect(icFocusA.lastPreedit.empty(),
+               "focusOut during Recording must clear UI on original IC");
+        fcitx::KeyEvent press2(&icFocusB, trigger, false);
+        addon.handleKeyEvent(press2);
+        fcitx::KeyEvent rel2(&icFocusB, trigger, true);
+        addon.handleKeyEvent(rel2);
+        expect(!addon.isRecording() && !addon.isFinalizing(),
+               "stopping after focusOut must cancel instead of finalizing");
+    });
+    runner.add(30, [&]() {
+        expect(icFocusA.committed.empty() && icFocusB.committed.empty(),
+               "stopping unfocused IC must not commit to either IC");
+    });
+
     runner.run();
     std::cout << "[PASS] testVoiceAddonFlows\n";
 }
