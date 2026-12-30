@@ -37,6 +37,7 @@ struct DoubaoImeConfig {
     long connectTimeoutMs = 5000;
     long handshakeTimeoutMs = 10000;
     long registrationTimeoutMs = 15000;
+    int sessionReadyTimeoutMs = 1500;
     int finishGraceMs = 5500;
     // Empty in production so Doubao uses the default network environment.
     std::string noProxy;

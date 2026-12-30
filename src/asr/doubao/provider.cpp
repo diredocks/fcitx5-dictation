@@ -109,11 +109,10 @@ protected:
             if (!st.stop_requested()) emit(AsrEventKind::Error, std::move(error));
             return;
         }
-        emit(AsrEventKind::Ready);
 
         TranscriptState transcript;
-        bool finalReceived = false, upstreamError = false, wsClosed = false;
-        bool audioEof = false;
+        bool sessionReady = false, finalReceived = false, upstreamError = false;
+        bool wsClosed = false, audioEof = false;
         int64_t seq = 0;
         std::vector<uint8_t> rx, opus;
         std::array<int16_t, kOpusFrameSamples> pcm{};
@@ -145,6 +144,10 @@ protected:
                     continue;
                 }
                 if (resp.event == "Pong") continue;
+                if (resp.event == "SessionStarted") {
+                    sessionReady = true;
+                    continue;
+                }
                 if (resp.event == "SessionFailed" ||
                     resp.event == "TaskFailed") {
                     upstreamError = true;
@@ -154,6 +157,7 @@ protected:
                     return false;
                 }
                 if (!resp.payload.empty()) {
+                    sessionReady = true;
                     if (auto t =
                             transcript.applyPayload(resp.payload, resp.seq_id)) {
                         emit(AsrEventKind::Partial, *t);
@@ -168,6 +172,38 @@ protected:
             }
             return true;
         };
+
+        // Wait for SessionStarted (with bounded fallback) before flushing
+        // pre-connect buffered PCM so the server does not drop opening frames.
+        const auto readyDeadline =
+            Clock::now() + std::chrono::milliseconds(config_.sessionReadyTimeoutMs);
+        while (!sessionReady && !finalReceived && !upstreamError && !wsClosed &&
+               !st.stop_requested()) {
+            if (!drainIncoming() || sessionReady || finalReceived ||
+                upstreamError || st.stop_requested()) {
+                break;
+            }
+            const auto left =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    readyDeadline - Clock::now())
+                    .count();
+            if (left <= 0) break;
+            ws.waitSocket(POLLIN,
+                          static_cast<int>(std::clamp<int64_t>(left, 1, 50)));
+        }
+
+        if (st.stop_requested() || upstreamError) {
+            ws.closeGracefully();
+            return;
+        }
+        if (wsClosed && !finalReceived) {
+            ws.closeGracefully();
+            emit(AsrEventKind::Error,
+                 "Doubao IME connection closed unexpectedly");
+            return;
+        }
+
+        emit(AsrEventKind::Ready);
 
         while (!st.stop_requested() && !audioEof && !finalReceived &&
                !upstreamError) {

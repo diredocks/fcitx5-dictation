@@ -723,6 +723,8 @@ void testEndToEndWebSocketStreaming() {
     LoopbackListener server;
     std::vector<std::string> events;
     int taskRequestCount = 0;
+    int taskRequestsBeforeSessionStarted = 0;
+    bool sentSessionStarted = false;
     std::string observedTarget;
     std::map<std::string, std::string> observedHeaders;
     bool startTaskHadAppkey = false;
@@ -761,11 +763,20 @@ void testEndToEndWebSocketStreaming() {
             }
             if (ev == "StartTask") {
                 startTaskHadAppkey = (fieldAsStr(fields, 2) == kAppKey);
+                sendWsBinaryFrame(client.get(),
+                                  buildWsResponse(taskId, "TaskStarted"));
             } else if (ev == "StartSession" && !sentPing) {
                 sentPing = true;
                 const auto ping = buildWsResponse(taskId, "Ping");
                 sendWsBinaryFrame(client.get(), ping);
+            } else if (ev == "Pong" && !sentSessionStarted) {
+                sentSessionStarted = true;
+                sendWsBinaryFrame(client.get(),
+                                  buildWsResponse(taskId, "SessionStarted"));
             } else if (ev == "TaskRequest") {
+                if (!sentSessionStarted) {
+                    ++taskRequestsBeforeSessionStarted;
+                }
                 ++taskRequestCount;
                 if (!fieldAsStr(fields, 2).empty()) {
                     taskRequestOmittedAppkey = false;
@@ -843,6 +854,8 @@ void testEndToEndWebSocketStreaming() {
            "WS custom headers mismatch");
     expect(startTaskHadAppkey, "StartTask must include appkey");
     expect(taskRequestOmittedAppkey, "TaskRequest must omit appkey");
+    expect(taskRequestsBeforeSessionStarted == 0,
+           "must wait for SessionStarted before flushing TaskRequest audio");
     expect(taskRequestCount == 3,
            "expected 3 TaskRequests (2 full + 1 padded trailing frame)");
 
@@ -950,6 +963,13 @@ void testUpstreamFailureAndCancel() {
             HttpRequestData req;
             UniqueFd client = acceptAndUpgradeWs(server, req, 2000);
             if (!client) return;
+            uint8_t opcode = 0;
+            std::vector<uint8_t> payload;
+            if (recvWsFrame(client.get(), opcode, payload)) {
+                const std::string taskId = fieldAsStr(parseRawFields(payload), 8);
+                sendWsBinaryFrame(client.get(),
+                                  buildWsResponse(taskId, "SessionStarted"));
+            }
             while (!st.stop_requested()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
             }
@@ -1008,6 +1028,9 @@ void testStalledPartialWsFrameCancel() {
         uint8_t opcode = 0;
         std::vector<uint8_t> payload;
         if (!recvWsFrame(client.get(), opcode, payload)) return;
+        const std::string taskId = fieldAsStr(parseRawFields(payload), 8);
+        sendWsBinaryFrame(client.get(),
+                          buildWsResponse(taskId, "SessionStarted"));
 
         // Send fragmented binary frame (FIN = 0, opcode = 0x2, len = 3) and stall.
         const uint8_t partialFrame[5] = {0x02, 0x03, 'a', 'b', 'c'};
@@ -1064,6 +1087,88 @@ void testStalledPartialWsFrameCancel() {
     std::cout << "[PASS] testStalledPartialWsFrameCancel\n";
 }
 
+void testSessionReadyTimeoutFallback() {
+    ScopedTempDir tmp("fcitx5_doubao_ready_timeout");
+    const auto credPath = tmp.path() / "credentials.json";
+    writeCachedIdentity(credPath);
+
+    LoopbackListener server;
+    int taskRequestCount = 0;
+    std::jthread wsThread([&]() {
+        HttpRequestData req;
+        UniqueFd client = acceptAndUpgradeWs(server, req, 3000);
+        if (!client) return;
+
+        std::string taskId;
+        while (true) {
+            uint8_t opcode = 0;
+            std::vector<uint8_t> payload;
+            if (!recvWsFrame(client.get(), opcode, payload)) break;
+            if (opcode == 0x8) break;
+            if (opcode != 0x2) continue;
+            const auto fields = parseRawFields(payload);
+            const std::string ev = fieldAsStr(fields, 5);
+            if (taskId.empty()) taskId = fieldAsStr(fields, 8);
+            // Intentionally omit SessionStarted to exercise timeout fallback.
+            if (ev == "TaskRequest") {
+                ++taskRequestCount;
+            } else if (ev == "FinishSession") {
+                sendWsBinaryFrame(
+                    client.get(),
+                    buildWsResponse(
+                        taskId, "SessionFinished", 0, "",
+                        R"({"results":[{"text":"兜底成功。","is_vad_finished":true}]})",
+                        1));
+            } else if (ev == "FinishTask") {
+                break;
+            }
+        }
+    });
+
+    ThreadReaper reaper;
+    DoubaoImeConfig cfg;
+    cfg.wsEndpoint = "ws://127.0.0.1:" + std::to_string(server.port()) +
+                     "/ocean/api/v1/ws";
+    cfg.identityPath = credPath;
+    cfg.noProxy = "127.0.0.1,localhost";
+    cfg.sessionReadyTimeoutMs = 80;
+    cfg.finishGraceMs = 2000;
+
+    auto provider = createDoubaoImeProvider(reaper, cfg);
+    auto audioBuf = std::make_shared<PcmRingBuffer>();
+    std::vector<int16_t> preAudio(kOpusFrameSamples, 400);
+    audioBuf->write(preAudio);
+    audioBuf->markEof();
+
+    std::atomic<bool> done{false};
+    std::string finalText;
+    std::mutex mu;
+    AsrSessionParams params;
+    params.session_id = 15;
+    provider->start(params, audioBuf, [&](AsrEvent ev) {
+        if (ev.kind == AsrEventKind::Final) {
+            std::scoped_lock lock(mu);
+            finalText = ev.text;
+            done.store(true);
+        }
+    });
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!done.load() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    provider->cancel();
+    wsThread.join();
+
+    expect(done.load(), "timeout fallback must still complete and emit Final");
+    expect(taskRequestCount == 1,
+           "timeout fallback must flush buffered audio frame");
+    std::scoped_lock lock(mu);
+    expect(finalText == "兜底成功。", "timeout fallback final text mismatch");
+    std::cout << "[PASS] testSessionReadyTimeoutFallback\n";
+}
+
 } // namespace
 
 int main() {
@@ -1076,6 +1181,7 @@ int main() {
         testEndToEndWebSocketStreaming();
         testUpstreamFailureAndCancel();
         testStalledPartialWsFrameCancel();
+        testSessionReadyTimeoutFallback();
         std::cout << "ALL DOUBAO IME TESTS PASSED\n";
         return 0;
     } catch (const std::exception &e) {
