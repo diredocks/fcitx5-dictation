@@ -87,7 +87,8 @@ public:
     bool waitSocket(short events, int timeoutMs) const;
     bool sendBinary(std::span<const uint8_t> payload, std::stop_token st,
                     std::string &error);
-    RecvStatus recvNextBinary(std::vector<uint8_t> &out, std::string &error);
+    RecvStatus recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
+                              std::string &error);
     void closeGracefully() noexcept;
 
 private:

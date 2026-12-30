@@ -120,7 +120,7 @@ protected:
 
         auto drainIncoming = [&]() -> bool {
             while (!st.stop_requested() && !finalReceived && !upstreamError) {
-                const auto s = ws.recvNextBinary(rx, error);
+                const auto s = ws.recvNextBinary(rx, st, error);
                 if (s == CurlWebSocket::RecvStatus::Again) return true;
                 if (s == CurlWebSocket::RecvStatus::Closed) {
                     wsClosed = true;

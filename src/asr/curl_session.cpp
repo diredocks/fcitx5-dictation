@@ -276,7 +276,8 @@ bool CurlWebSocket::sendBinary(std::span<const uint8_t> payload,
 }
 
 CurlWebSocket::RecvStatus
-CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::string &error) {
+CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
+                              std::string &error) {
     out.clear();
     if (!curl_) {
         return RecvStatus::Closed;
@@ -286,6 +287,7 @@ CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::string &error) {
     std::vector<uint8_t> message;
     bool inMessage = false;
     bool isBinary = false;
+    Clock::time_point messageDeadline = Clock::time_point::max();
 
     while (true) {
         std::size_t received = 0;
@@ -294,6 +296,13 @@ CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::string &error) {
                                          chunk.size(), &received, &meta);
         if (rc == CURLE_AGAIN) {
             if (inMessage) {
+                if (st.stop_requested()) {
+                    return RecvStatus::Closed;
+                }
+                if (Clock::now() >= messageDeadline) {
+                    error = "WebSocket frame receive timed out";
+                    return RecvStatus::Error;
+                }
                 waitSocket(POLLIN, 20);
                 continue;
             }
@@ -323,6 +332,7 @@ CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::string &error) {
         if (!inMessage) {
             isBinary = (meta->flags & CURLWS_BINARY) != 0;
             inMessage = true;
+            messageDeadline = Clock::now() + std::chrono::seconds(5);
             message.clear();
         }
         if (isBinary && received > 0) {

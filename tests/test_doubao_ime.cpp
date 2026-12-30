@@ -994,6 +994,76 @@ void testUpstreamFailureAndCancel() {
     std::cout << "[PASS] testUpstreamFailureAndCancel\n";
 }
 
+void testStalledPartialWsFrameCancel() {
+    ScopedTempDir tmp("fcitx5_doubao_partial");
+    const auto credPath = tmp.path() / "credentials.json";
+    writeCachedIdentity(credPath);
+
+    LoopbackListener server;
+    std::jthread wsThread([&](std::stop_token st) {
+        HttpRequestData req;
+        UniqueFd client = acceptAndUpgradeWs(server, req, 2000);
+        if (!client) return;
+
+        uint8_t opcode = 0;
+        std::vector<uint8_t> payload;
+        if (!recvWsFrame(client.get(), opcode, payload)) return;
+
+        // Send fragmented binary frame (FIN = 0, opcode = 0x2, len = 3) and stall.
+        const uint8_t partialFrame[5] = {0x02, 0x03, 'a', 'b', 'c'};
+        sendAll(client.get(), partialFrame, sizeof(partialFrame));
+
+        while (!st.stop_requested()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    });
+
+    ThreadReaper reaper;
+    DoubaoImeConfig cfg;
+    cfg.wsEndpoint = "ws://127.0.0.1:" + std::to_string(server.port()) +
+                     "/ocean/api/v1/ws";
+    cfg.identityPath = credPath;
+    cfg.noProxy = "127.0.0.1,localhost";
+
+    auto provider = createDoubaoImeProvider(reaper, cfg);
+    auto audioBuf = std::make_shared<PcmRingBuffer>();
+    std::atomic<bool> sawReady{false};
+    std::atomic<bool> sawFinalOrError{false};
+
+    AsrSessionParams params;
+    params.session_id = 14;
+    provider->start(params, audioBuf, [&](AsrEvent ev) {
+        if (ev.kind == AsrEventKind::Ready) {
+            sawReady.store(true);
+        } else if (ev.kind == AsrEventKind::Final ||
+                   ev.kind == AsrEventKind::Error) {
+            sawFinalOrError.store(true);
+        }
+    });
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!sawReady.load() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    expect(sawReady.load(), "partial-frame cancel test must reach Ready");
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+
+    const auto t0 = std::chrono::steady_clock::now();
+    provider->cancel();
+    provider.reset();
+    const auto elapsedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - t0)
+            .count();
+    wsThread.request_stop();
+
+    expect(elapsedMs < 500, "cancel during stalled partial WS frame must return promptly");
+    expect(!sawFinalOrError.load(),
+           "cancelled stalled partial WS frame must not emit Final or Error");
+    std::cout << "[PASS] testStalledPartialWsFrameCancel\n";
+}
+
 } // namespace
 
 int main() {
@@ -1005,6 +1075,7 @@ int main() {
         testDeviceIdentityRegistrationAndCache();
         testEndToEndWebSocketStreaming();
         testUpstreamFailureAndCancel();
+        testStalledPartialWsFrameCancel();
         std::cout << "ALL DOUBAO IME TESTS PASSED\n";
         return 0;
     } catch (const std::exception &e) {
