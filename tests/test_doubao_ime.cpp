@@ -1,61 +1,39 @@
-#include <arpa/inet.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <mutex>
-#include <netinet/in.h>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
-#include <poll.h>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 #include <zlib.h>
 
 #include "asr/doubao/protocol.h"
 #include "common/fd.h"
+#include "test_http_server.h"
 
 namespace {
 
 using namespace fcitx::voice;
 using namespace fcitx::voice::doubao;
+using namespace fcitx::voice::test;
 
 void expect(bool cond, const char *msg) {
     if (!cond) {
         throw std::runtime_error(msg);
     }
-}
-
-std::string toLowerAscii(std::string_view sv) {
-    std::string out(sv);
-    for (char &c : out) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return out;
-}
-
-std::string base64Encode(std::span<const uint8_t> data) {
-    std::string out(((data.size() + 2) / 3) * 4, '\0');
-    const int n = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(out.data()),
-                                  data.data(), static_cast<int>(data.size()));
-    if (n < 0) {
-        throw std::runtime_error("EVP_EncodeBlock failed");
-    }
-    out.resize(static_cast<std::size_t>(n));
-    return out;
 }
 
 std::array<uint8_t, 64> sha512(std::span<const uint8_t> data) {
@@ -65,16 +43,6 @@ std::array<uint8_t, 64> sha512(std::span<const uint8_t> data) {
                       EVP_sha512(), nullptr) == 1 &&
                len == 64,
            "EVP_sha512 failed");
-    return digest;
-}
-
-std::array<uint8_t, 20> sha1(std::string_view data) {
-    std::array<uint8_t, 20> digest{};
-    unsigned int len = 0;
-    expect(EVP_Digest(data.data(), data.size(), digest.data(), &len,
-                      EVP_sha1(), nullptr) == 1 &&
-               len == 20,
-           "EVP_sha1 failed");
     return digest;
 }
 
@@ -149,242 +117,6 @@ std::vector<uint8_t> decodeTtEncrypt(std::span<const uint8_t> encrypted) {
     expect(std::equal(checkHash.begin(), checkHash.end(), plain.begin()),
            "ttEncrypt SHA-512 integrity check failed");
     return payload;
-}
-
-class ScopedTempDir {
-public:
-    explicit ScopedTempDir(const std::string &prefix) {
-        path_ = std::filesystem::temp_directory_path() /
-                (prefix + "_" +
-                 std::to_string(std::chrono::steady_clock::now()
-                                    .time_since_epoch()
-                                    .count()));
-        std::filesystem::create_directories(path_);
-    }
-    ~ScopedTempDir() {
-        std::error_code ec;
-        std::filesystem::remove_all(path_, ec);
-    }
-    const std::filesystem::path &path() const noexcept { return path_; }
-
-private:
-    std::filesystem::path path_;
-};
-
-class LoopbackListener {
-public:
-    LoopbackListener() {
-        fd_.reset(::socket(AF_INET, SOCK_STREAM, 0));
-        expect(fd_.valid(), "socket() failed");
-        int one = 1;
-        ::setsockopt(fd_.get(), SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        addr.sin_port = 0;
-        expect(::bind(fd_.get(), reinterpret_cast<sockaddr *>(&addr),
-                      sizeof(addr)) == 0,
-               "bind() failed");
-        expect(::listen(fd_.get(), 8) == 0, "listen() failed");
-
-        socklen_t len = sizeof(addr);
-        expect(::getsockname(fd_.get(), reinterpret_cast<sockaddr *>(&addr),
-                             &len) == 0,
-               "getsockname() failed");
-        port_ = ntohs(addr.sin_port);
-    }
-
-    int acceptOne(int timeoutMs = 5000) const {
-        struct pollfd pfd{};
-        pfd.fd = fd_.get();
-        pfd.events = POLLIN;
-        if (::poll(&pfd, 1, timeoutMs) <= 0) {
-            return -1;
-        }
-        return ::accept(fd_.get(), nullptr, nullptr);
-    }
-
-    uint16_t port() const noexcept { return port_; }
-
-private:
-    UniqueFd fd_;
-    uint16_t port_ = 0;
-};
-
-bool readExact(int fd, uint8_t *dst, std::size_t count) {
-    std::size_t off = 0;
-    while (off < count) {
-        const ssize_t n = ::recv(fd, dst + off, count - off, 0);
-        if (n <= 0) {
-            return false;
-        }
-        off += static_cast<std::size_t>(n);
-    }
-    return true;
-}
-
-bool sendAll(int fd, const void *src, std::size_t count) {
-    const auto *p = static_cast<const uint8_t *>(src);
-    std::size_t off = 0;
-    while (off < count) {
-        const ssize_t n = ::send(fd, p + off, count - off, MSG_NOSIGNAL);
-        if (n <= 0) {
-            return false;
-        }
-        off += static_cast<std::size_t>(n);
-    }
-    return true;
-}
-
-struct HttpRequestData {
-    std::string method;
-    std::string target;
-    std::map<std::string, std::string> headers;
-    std::vector<uint8_t> body;
-};
-
-bool readHttpRequest(int fd, HttpRequestData &out) {
-    std::string buf;
-    char tmp[1024];
-    std::size_t headerEnd = std::string::npos;
-    while ((headerEnd = buf.find("\r\n\r\n")) == std::string::npos) {
-        const ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
-        if (n <= 0) {
-            return false;
-        }
-        buf.append(tmp, static_cast<std::size_t>(n));
-    }
-
-    const std::string headerPart = buf.substr(0, headerEnd);
-    std::size_t lineStart = 0;
-    std::size_t lineEnd = headerPart.find("\r\n");
-    const std::string reqLine =
-        headerPart.substr(0, lineEnd == std::string::npos ? headerPart.size()
-                                                          : lineEnd);
-    const auto sp1 = reqLine.find(' ');
-    const auto sp2 = reqLine.find(' ', sp1 == std::string::npos ? 0 : sp1 + 1);
-    if (sp1 == std::string::npos || sp2 == std::string::npos) {
-        return false;
-    }
-    out.method = reqLine.substr(0, sp1);
-    out.target = reqLine.substr(sp1 + 1, sp2 - sp1 - 1);
-
-    std::size_t contentLength = 0;
-    if (lineEnd != std::string::npos) {
-        lineStart = lineEnd + 2;
-        while (lineStart < headerPart.size()) {
-            lineEnd = headerPart.find("\r\n", lineStart);
-            const std::string line = headerPart.substr(
-                lineStart, lineEnd == std::string::npos ? headerPart.size() - lineStart
-                                                      : lineEnd - lineStart);
-            const auto colon = line.find(':');
-            if (colon != std::string::npos) {
-                std::string k = toLowerAscii(line.substr(0, colon));
-                std::string v = line.substr(colon + 1);
-                while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) {
-                    v.erase(v.begin());
-                }
-                if (k == "content-length") {
-                    contentLength = static_cast<std::size_t>(std::stoul(v));
-                }
-                out.headers[std::move(k)] = std::move(v);
-            }
-            if (lineEnd == std::string::npos) {
-                break;
-            }
-            lineStart = lineEnd + 2;
-        }
-    }
-
-    const std::string remainder = buf.substr(headerEnd + 4);
-    out.body.assign(remainder.begin(), remainder.end());
-    while (out.body.size() < contentLength) {
-        const ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
-        if (n <= 0) {
-            return false;
-        }
-        out.body.insert(out.body.end(),
-                        reinterpret_cast<const uint8_t *>(tmp),
-                        reinterpret_cast<const uint8_t *>(tmp) + n);
-    }
-    out.body.resize(contentLength);
-    return true;
-}
-
-bool sendWsBinaryFrame(int fd, std::span<const uint8_t> payload) {
-    std::vector<uint8_t> frame;
-    frame.push_back(0x82); // FIN + binary
-    if (payload.size() < 126) {
-        frame.push_back(static_cast<uint8_t>(payload.size()));
-    } else if (payload.size() < 65536) {
-        frame.push_back(126);
-        frame.push_back(static_cast<uint8_t>((payload.size() >> 8) & 0xFF));
-        frame.push_back(static_cast<uint8_t>(payload.size() & 0xFF));
-    } else {
-        return false;
-    }
-    frame.insert(frame.end(), payload.begin(), payload.end());
-    return sendAll(fd, frame.data(), frame.size());
-}
-
-bool recvWsFrame(int fd, uint8_t &opcode, std::vector<uint8_t> &payload) {
-    payload.clear();
-    uint8_t hdr[2];
-    if (!readExact(fd, hdr, 2)) {
-        return false;
-    }
-    opcode = hdr[0] & 0x0F;
-    const bool masked = (hdr[1] & 0x80) != 0;
-    std::size_t len = hdr[1] & 0x7F;
-    if (len == 126) {
-        uint8_t ext[2];
-        if (!readExact(fd, ext, 2)) {
-            return false;
-        }
-        len = (static_cast<std::size_t>(ext[0]) << 8) | ext[1];
-    } else if (len == 127) {
-        uint8_t ext[8];
-        if (!readExact(fd, ext, 8)) {
-            return false;
-        }
-        len = 0;
-        for (uint8_t b : ext) {
-            len = (len << 8) | b;
-        }
-    }
-    uint8_t mask[4] = {};
-    if (masked && !readExact(fd, mask, 4)) {
-        return false;
-    }
-    payload.resize(len);
-    if (len > 0 && !readExact(fd, payload.data(), len)) {
-        return false;
-    }
-    if (masked) {
-        for (std::size_t i = 0; i < len; ++i) {
-            payload[i] ^= mask[i % 4];
-        }
-    }
-    return true;
-}
-
-UniqueFd acceptAndUpgradeWs(const LoopbackListener &server,
-                            HttpRequestData &reqOut, int timeoutMs = 5000) {
-    const int cfd = server.acceptOne(timeoutMs);
-    if (cfd < 0) return {};
-    UniqueFd client(cfd);
-    if (!readHttpRequest(client.get(), reqOut)) return {};
-    const std::string accept = base64Encode(
-        sha1(reqOut.headers["sec-websocket-key"] +
-             "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
-    const std::string resp =
-        "HTTP/1.1 101 Switching Protocols\r\n"
-        "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-        "Sec-WebSocket-Accept: " +
-        accept + "\r\n\r\n";
-    if (!sendAll(client.get(), resp.data(), resp.size())) return {};
-    return client;
 }
 
 std::vector<uint8_t> buildWsResponse(std::string_view taskId,
@@ -652,12 +384,8 @@ void testDeviceIdentityRegistrationAndCache() {
                 returnZero.load()
                     ? R"({"device_id":"0","install_id":"0"})"
                     : R"({"device_id_str":"1234567890","install_id_str":"9876543210"})";
-            const std::string resp =
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                "Content-Length: " +
-                std::to_string(respBody.size()) +
-                "\r\nConnection: close\r\n\r\n" + respBody;
-            sendAll(client.get(), resp.data(), resp.size());
+            sendHttpResponse(client.get(), 200, "OK", "application/json",
+                             respBody);
         }
     });
 

@@ -16,12 +16,6 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr std::size_t kMaxFramesPerDrain = 50;
 
-int64_t nowMs() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
-
 std::string buildWsUrl(const DoubaoImeConfig &cfg, const DeviceIdentity &id) {
     UniqueCurl esc = makeCurlEasy();
     std::string url = cfg.wsEndpoint;
@@ -248,8 +242,8 @@ private:
                 return sent;
             }
             const std::string payload =
-                R"({"extra":{},"timestamp_ms":)" + std::to_string(nowMs()) +
-                "}";
+                R"({"extra":{},"timestamp_ms":)" +
+                std::to_string(currentEpochMs()) + "}";
             if (!sendRequest("TaskRequest", payload, opus_, ++seq_)) {
                 return sent;
             }

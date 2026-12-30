@@ -75,15 +75,16 @@ private:
     void startRecording(fcitx::InputContext *ic);
     void stopRecording(bool withTailDelay = true);
     void cancelRecording();
+    void cancelIfActive(fcitx::InputContext *ic);
     void finishSession(std::string commitText);
     void failSession(const std::string &errorText);
+    fcitx::InputContext *resetSessionState(bool cancelCapture);
 
     void postWorkerEvent(WorkerEvent event);
     void handleWorkerEvent(const WorkerEvent &event);
 
     void updateUI(fcitx::InputContext *ic);
     void clearUI(fcitx::InputContext *ic);
-    fcitx::InputContext *resolveTargetIC() const;
     bool useCapsuleUI() const noexcept;
 
     fcitx::Instance *instance_;
@@ -105,7 +106,6 @@ private:
     std::unique_ptr<fcitx::EventSourceTime> finalizeTimer_;
 
     fcitx::TrackableObjectReference<fcitx::InputContext> activeIC_;
-    fcitx::TrackableObjectReference<fcitx::InputContext> lastFocusedIC_;
 
     SessionPhase state_ = SessionPhase::Idle;
     uint64_t nextSessionId_ = 1;

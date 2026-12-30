@@ -53,6 +53,7 @@ struct DeviceIdentity {
 };
 
 // Crypto, compression, identity & registration (identity.cpp)
+int64_t currentEpochMs();
 std::vector<uint8_t> gzipCompress(std::span<const uint8_t> input);
 std::vector<uint8_t> encodeTtEncrypt(std::span<const uint8_t> gzipBytes,
                                      std::span<const uint8_t> salt = {});

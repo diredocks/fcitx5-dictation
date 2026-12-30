@@ -28,12 +28,6 @@ constexpr std::array<uint8_t, 64> kTtConst = {
     0x1f, 0x05, 0xa5, 0x18, 0x92, 0xae, 0xf2, 0x94, 0x97, 0x32, 0xb6, 0x2a,
     0x38, 0xaa, 0xdd, 0x58};
 
-int64_t nowMs() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
-
 std::array<uint8_t, 64> sha512(std::span<const uint8_t> input) {
     std::array<uint8_t, 64> digest{};
     unsigned int len = 0;
@@ -99,6 +93,12 @@ bool loadIdentity(const std::filesystem::path &path, DeviceIdentity &out,
 }
 
 } // namespace
+
+int64_t currentEpochMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
 
 std::vector<uint8_t> gzipCompress(std::span<const uint8_t> input) {
     z_stream zs{};
@@ -269,7 +269,7 @@ bool registerDeviceHttp(const DeviceIdentity &state, const DoubaoImeConfig &cfg,
                         std::string &outInstallId, std::string &error) {
     const std::string reqId = generateUuidV4();
     const std::string rawJson =
-        buildRegistrationPayloadJson(state, reqId, nowMs());
+        buildRegistrationPayloadJson(state, reqId, currentEpochMs());
 
     std::vector<uint8_t> encrypted;
     try {
@@ -280,15 +280,9 @@ bool registerDeviceHttp(const DeviceIdentity &state, const DoubaoImeConfig &cfg,
         return false;
     }
 
-    UniqueCurl esc = makeCurlEasy();
-    if (!esc) {
-        error = "Failed to initialize libcurl handle";
-        return false;
-    }
     std::string target = cfg.registrationUrl;
     target += (target.find('?') == std::string::npos) ? '?' : '&';
-    target += "req_id=" + curlUrlEncode(esc.get(), reqId) + "&tt_data=a";
-    esc.reset();
+    target += "req_id=" + reqId + "&tt_data=a";
 
     CurlCommonConfig curlCfg{cfg.connectTimeoutMs, cfg.registrationTimeoutMs,
                              "", cfg.noProxy};
@@ -348,7 +342,7 @@ bool ensureDeviceIdentity(const DoubaoImeConfig &cfg, std::stop_token st,
         state.openudid = generateRandomHex(10);
         state.clientudid = generateUuidV4();
         state.cdid = generateUuidV4();
-        state.first_install_time = nowMs();
+        state.first_install_time = currentEpochMs();
     }
 
     if (!state.device_id.empty() || !state.install_id.empty()) {

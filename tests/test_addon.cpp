@@ -368,76 +368,106 @@ void testHotkeyTracker() {
     std::cout << "[PASS] testHotkeyTracker\n";
 }
 
-void testVoiceAddonFlows() {
-    ScopedEnvDir cfgDir("XDG_CONFIG_HOME", "fcitx5_dictation_addon_cfg");
-    ScopedEnvDir dataDir("XDG_DATA_HOME", "fcitx5_dictation_addon_data");
+struct KeyOutcome {
+    bool filtered = false;
+    bool accepted = false;
+    bool consumed() const noexcept { return filtered && accepted; }
+    bool passedThrough() const noexcept { return !filtered && !accepted; }
+};
 
-    char arg0[] = "test-addon";
-    char arg1[] = "--disable=all";
-    char *argv[] = {arg0, arg1, nullptr};
+struct CapturedSession {
+    uint64_t id = 0;
+    AsrEventCallback cb;
+};
 
-    fcitx::Instance instance(2, argv);
-    auto asrState = std::make_shared<FakeAsrState>();
-    auto audioFactory = [](std::string &) -> std::unique_ptr<AudioCaptureBackend> {
-        return std::make_unique<FakeAudioBackend>(
-            std::vector<int16_t>(50, 3000));
-    };
-    auto asrFactory =
-        [asrState](AsrEngine, ThreadReaper &) -> std::unique_ptr<AsrProvider> {
-        return std::make_unique<FakeAsrProvider>(asrState);
-    };
+struct AddonTestHarness {
+    char arg0[11] = "test-addon";
+    char arg1[14] = "--disable=all";
+    char *argv[3] = {arg0, arg1, nullptr};
+    fcitx::Instance instance{2, argv};
+    std::shared_ptr<FakeAsrState> asrState = std::make_shared<FakeAsrState>();
+    VoiceAddon addon;
+    StepRunner runner;
+    fcitx::Key trigger{"Control+Alt+m"};
 
-    VoiceAddon addon(&instance, audioFactory, asrFactory);
-    {
+    AddonTestHarness()
+        : addon(
+              &instance,
+              [](std::string &) -> std::unique_ptr<AudioCaptureBackend> {
+                  return std::make_unique<FakeAudioBackend>(
+                      std::vector<int16_t>(50, 3000));
+              },
+              [state = asrState](AsrEngine, ThreadReaper &)
+                  -> std::unique_ptr<AsrProvider> {
+                  return std::make_unique<FakeAsrProvider>(state);
+              }),
+          runner(instance.eventLoop()) {
         fcitx::RawConfig raw;
         raw.setValueByPath("Engine", "DoubaoIme");
         raw.setValueByPath("AgyCliProxyUrl", "http://127.0.0.1:7890");
         addon.setConfig(raw);
     }
-    const fcitx::Key trigger("Control+Alt+m");
 
-    TestInputContext icPreedit(instance);
+    KeyOutcome sendKey(fcitx::InputContext &ic, const fcitx::Key &key,
+                       bool isRelease) {
+        fcitx::KeyEvent ev(&ic, key, isRelease);
+        addon.handleKeyEvent(ev);
+        return {ev.filtered(), ev.accepted()};
+    }
+
+    KeyOutcome tapKey(fcitx::InputContext &ic, const fcitx::Key &key) {
+        const auto press = sendKey(ic, key, false);
+        sendKey(ic, key, true);
+        return press;
+    }
+
+    CapturedSession captureSession() {
+        CapturedSession out;
+        out.id = addon.activeSessionId();
+        std::scoped_lock lock(asrState->mutex);
+        out.cb = asrState->lastCallback;
+        return out;
+    }
+
+    void add(int delayMs, std::function<void()> fn) {
+        runner.add(delayMs, std::move(fn));
+    }
+
+    void run() { runner.run(); }
+};
+
+void testAddonBasicFlows() {
+    AddonTestHarness h;
+    TestInputContext icPreedit(h.instance);
     icPreedit.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    TestInputContext icNoPreedit(instance);
+    TestInputContext icNoPreedit(h.instance);
     icNoPreedit.setCapabilityFlags(fcitx::CapabilityFlags{});
-    TestInputContext icHold(instance);
+    TestInputContext icHold(h.instance);
     icHold.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    TestInputContext icCancel(instance);
-    icCancel.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-
-    uint64_t staleSid = 0;
-    AsrEventCallback staleCb;
-
-    StepRunner runner(instance.eventLoop());
+    TestInputContext icPassword(h.instance);
+    icPassword.setCapabilityFlags(fcitx::CapabilityFlag::Password);
+    TestInputContext icDisable(h.instance);
+    icDisable.setCapabilityFlags(fcitx::CapabilityFlag::Disable);
+    CapturedSession captured;
 
     // 1. Preedit-capable IC: tap toggle -> streaming ClientPreedit + AuxUp -> commit
-    runner.add(1, [&]() {
-        fcitx::KeyEvent press1(&icPreedit, trigger, false);
-        addon.handleKeyEvent(press1);
-        expect(press1.filtered() && press1.accepted(),
+    h.add(1, [&]() {
+        expect(h.tapKey(icPreedit, h.trigger).consumed(),
                "trigger press must be accepted");
-        fcitx::KeyEvent rel1(&icPreedit, trigger, true);
-        addon.handleKeyEvent(rel1);
-        expect(addon.isRecording(), "tap release must keep recording active");
-        {
-            std::scoped_lock lock(asrState->mutex);
-            expect(asrState->lastParams.proxy_url.empty(),
-                   "Doubao session must not receive AgyCli proxy_url");
-        }
+        expect(h.addon.isRecording(), "tap release must keep recording active");
+        std::scoped_lock lock(h.asrState->mutex);
+        expect(h.asrState->lastParams.proxy_url.empty(),
+               "Doubao session must not receive AgyCli proxy_url");
     });
-    runner.add(90, [&]() {
+    h.add(90, [&]() {
         expect(icPreedit.lastPreedit == "你好",
                "Preedit-capable IC must show streaming ClientPreedit");
         expect(icPreedit.inputPanel().auxUp().toString() == "Composing",
                "Classic AuxUp must show Composing while partial text streams");
-
-        fcitx::KeyEvent press2(&icPreedit, trigger, false);
-        addon.handleKeyEvent(press2);
-        fcitx::KeyEvent rel2(&icPreedit, trigger, true);
-        addon.handleKeyEvent(rel2);
+        h.tapKey(icPreedit, h.trigger);
     });
-    runner.add(60, [&]() {
-        expect(!addon.isRecording() && !addon.isFinalizing(),
+    h.add(60, [&]() {
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
                "addon must return to Idle after Final");
         expect(icPreedit.lastPreedit.empty(),
                "ClientPreedit must be cleared on Final");
@@ -448,24 +478,15 @@ void testVoiceAddonFlows() {
     });
 
     // 2. Non-Preedit IC: ClientPreedit stays empty, AuxUp shows partial text
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press1(&icNoPreedit, trigger, false);
-        addon.handleKeyEvent(press1);
-        fcitx::KeyEvent rel1(&icNoPreedit, trigger, true);
-        addon.handleKeyEvent(rel1);
-    });
-    runner.add(90, [&]() {
+    h.add(90, [&]() { h.tapKey(icNoPreedit, h.trigger); });
+    h.add(90, [&]() {
         expect(icNoPreedit.lastPreedit.empty(),
                "Non-Preedit IC must keep ClientPreedit empty");
         expect(icNoPreedit.inputPanel().auxUp().toString() == "Composing: 你好",
                "Non-Preedit IC must show Composing + partial text in AuxUp");
-
-        fcitx::KeyEvent press2(&icNoPreedit, trigger, false);
-        addon.handleKeyEvent(press2);
-        fcitx::KeyEvent rel2(&icNoPreedit, trigger, true);
-        addon.handleKeyEvent(rel2);
+        h.tapKey(icNoPreedit, h.trigger);
     });
-    runner.add(60, [&]() {
+    h.add(60, [&]() {
         expect(icNoPreedit.inputPanel().auxUp().toString().empty(),
                "Non-Preedit AuxUp must be cleared on Final");
         expect(icNoPreedit.committed == std::vector<std::string>{"你好世界。"},
@@ -473,307 +494,173 @@ void testVoiceAddonFlows() {
     });
 
     // 3. Hold-to-Talk with auto-repeat immunity
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press(&icHold, trigger, false);
-        addon.handleKeyEvent(press);
-        expect(addon.isRecording(), "press starts recording");
+    h.add(90, [&]() {
+        h.sendKey(icHold, h.trigger, false);
+        expect(h.addon.isRecording(), "press starts recording");
         for (int i = 0; i < 3; ++i) {
-            fcitx::KeyEvent repeat(&icHold, trigger, false);
-            addon.handleKeyEvent(repeat);
-            expect(repeat.filtered() && repeat.accepted(),
+            expect(h.sendKey(icHold, h.trigger, false).consumed(),
                    "auto-repeat must be swallowed");
-            expect(addon.isRecording(),
+            expect(h.addon.isRecording(),
                    "auto-repeat must not stop recording");
         }
     });
-    runner.add(340, [&]() {
-        fcitx::KeyEvent release(&icHold, trigger, true);
-        addon.handleKeyEvent(release);
-    });
-    runner.add(60, [&]() {
-        expect(!addon.isRecording(),
+    h.add(340, [&]() { h.sendKey(icHold, h.trigger, true); });
+    h.add(60, [&]() {
+        expect(!h.addon.isRecording(),
                "releasing after hold threshold must stop recording");
         expect(icHold.committed == std::vector<std::string>{"你好世界。"},
                "hold-to-talk release must commit final text");
     });
 
-    // 4. Escape cancel + stale session event rejection
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press(&icCancel, trigger, false);
-        addon.handleKeyEvent(press);
-        staleSid = addon.activeSessionId();
-        std::scoped_lock lock(asrState->mutex);
-        staleCb = asrState->lastCallback;
+    // 10. Password / Disable ICs ignore trigger hotkey
+    h.add(90, [&]() {
+        expect(h.sendKey(icPassword, h.trigger, false).passedThrough(),
+               "Password IC must not consume trigger hotkey");
+        expect(!h.addon.isRecording(), "Password IC must not start recording");
+        expect(h.sendKey(icDisable, h.trigger, false).passedThrough(),
+               "Disable IC must not consume trigger hotkey");
+        expect(!h.addon.isRecording(), "Disable IC must not start recording");
     });
-    runner.add(90, [&]() {
-        expect(addon.isRecording(), "recording active before Escape");
-        fcitx::KeyEvent esc(&icCancel, fcitx::Key(FcitxKey_Escape), false);
-        addon.handleKeyEvent(esc);
-        expect(esc.filtered() && esc.accepted(), "Escape must be accepted");
-        expect(!addon.isRecording() && !addon.isFinalizing(),
+
+    // 12. Long non-Preedit AuxUp preview truncates with "..." and invalid UTF-8 is sanitized
+    h.add(90, [&]() {
+        h.tapKey(icNoPreedit, h.trigger);
+        captured = h.captureSession();
+    });
+    h.add(50, [&]() {
+        std::string longCjk;
+        for (int i = 0; i < 40; ++i) {
+            longCjk += "中";
+        }
+        longCjk.push_back(static_cast<char>(0xFF)); // invalid UTF-8 byte
+        captured.cb(AsrEvent{captured.id, AsrEventKind::Partial, longCjk});
+    });
+    h.add(30, [&]() {
+        const std::string aux = icNoPreedit.inputPanel().auxUp().toString();
+        expect(aux.find("...") != std::string::npos,
+               "long non-Preedit AuxUp must be truncated with ellipsis");
+        expect(fcitx::utf8::validate(aux),
+               "sanitized AuxUp must be valid UTF-8");
+        captured.cb(AsrEvent{captured.id, AsrEventKind::Final,
+                             std::string("ok\xFF" "done", 7)});
+    });
+    h.add(30, [&]() {
+        expect(!icNoPreedit.committed.empty() &&
+                   icNoPreedit.committed.back() == "okdone",
+               "invalid UTF-8 bytes must be stripped from committed text");
+    });
+
+    h.run();
+    std::cout << "[PASS] testAddonBasicFlows\n";
+}
+
+void testAddonCancelAndInterruptFlows() {
+    AddonTestHarness h;
+    TestInputContext icCancel(h.instance);
+    icCancel.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    TestInputContext icFinEsc(h.instance);
+    icFinEsc.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    TestInputContext icFinType(h.instance);
+    icFinType.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    TestInputContext icPanel(h.instance);
+    icPanel.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    TestInputContext icTail(h.instance);
+    icTail.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    CapturedSession stale;
+
+    // 4. Escape cancel + stale session event rejection
+    h.add(1, [&]() {
+        h.sendKey(icCancel, h.trigger, false);
+        stale = h.captureSession();
+    });
+    h.add(90, [&]() {
+        expect(h.addon.isRecording(), "recording active before Escape");
+        expect(h.sendKey(icCancel, fcitx::Key(FcitxKey_Escape), false).consumed(),
+               "Escape must be accepted");
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
                "Escape must cancel immediately");
         expect(icCancel.lastPreedit.empty(),
                "Escape must clear ClientPreedit");
         expect(icCancel.inputPanel().auxUp().toString().empty(),
                "Escape must clear AuxUp");
-        fcitx::KeyEvent escRel(&icCancel, fcitx::Key(FcitxKey_Escape), true);
-        addon.handleKeyEvent(escRel);
-        expect(escRel.filtered() && escRel.accepted(),
+        expect(h.sendKey(icCancel, fcitx::Key(FcitxKey_Escape), true).consumed(),
                "Escape release must be swallowed");
-        if (staleCb) {
-            staleCb(AsrEvent{staleSid, AsrEventKind::Final, "SHOULD_IGNORE"});
+        if (stale.cb) {
+            stale.cb(AsrEvent{stale.id, AsrEventKind::Final, "SHOULD_IGNORE"});
         }
     });
-    runner.add(30, [&]() {
+    h.add(30, [&]() {
         expect(icCancel.committed.empty(),
                "stale session event must never commit text");
     });
 
     // 5. Finalizing cancelled by Escape suppresses late Final
-    TestInputContext icFinEsc(instance);
-    icFinEsc.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(90, [&]() {
-        asrState->autoEmitFinalOnStop.store(false);
-        fcitx::KeyEvent press1(&icFinEsc, trigger, false);
-        addon.handleKeyEvent(press1);
-        fcitx::KeyEvent rel1(&icFinEsc, trigger, true);
-        addon.handleKeyEvent(rel1);
+    h.add(90, [&]() {
+        h.asrState->autoEmitFinalOnStop.store(false);
+        h.tapKey(icFinEsc, h.trigger);
     });
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press2(&icFinEsc, trigger, false);
-        addon.handleKeyEvent(press2);
-        fcitx::KeyEvent rel2(&icFinEsc, trigger, true);
-        addon.handleKeyEvent(rel2);
-        expect(addon.isFinalizing(), "must enter Finalizing");
-        staleSid = addon.activeSessionId();
-        {
-            std::scoped_lock lock(asrState->mutex);
-            staleCb = asrState->lastCallback;
-        }
-        fcitx::KeyEvent esc(&icFinEsc, fcitx::Key(FcitxKey_Escape), false);
-        addon.handleKeyEvent(esc);
-        expect(esc.filtered() && esc.accepted(),
+    h.add(90, [&]() {
+        h.tapKey(icFinEsc, h.trigger);
+        expect(h.addon.isFinalizing(), "must enter Finalizing");
+        stale = h.captureSession();
+        expect(h.sendKey(icFinEsc, fcitx::Key(FcitxKey_Escape), false).consumed(),
                "Escape during Finalizing must be accepted");
-        expect(!addon.isRecording() && !addon.isFinalizing(),
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
                "Escape during Finalizing must return to Idle");
         expect(icFinEsc.lastPreedit.empty() &&
                    icFinEsc.inputPanel().auxUp().toString().empty(),
                "Escape during Finalizing must clear UI");
-        if (staleCb) {
-            staleCb(AsrEvent{staleSid, AsrEventKind::Final, "LATE_ESC"});
+        if (stale.cb) {
+            stale.cb(AsrEvent{stale.id, AsrEventKind::Final, "LATE_ESC"});
         }
     });
-    runner.add(30, [&]() {
+    h.add(30, [&]() {
         expect(icFinEsc.committed.empty(),
                "late Final after Escape in Finalizing must not commit");
     });
 
     // 6. Finalizing cancelled by manual typing passes key through & suppresses late Final
-    TestInputContext icFinType(instance);
-    icFinType.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press1(&icFinType, trigger, false);
-        addon.handleKeyEvent(press1);
-        fcitx::KeyEvent rel1(&icFinType, trigger, true);
-        addon.handleKeyEvent(rel1);
-    });
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press2(&icFinType, trigger, false);
-        addon.handleKeyEvent(press2);
-        fcitx::KeyEvent rel2(&icFinType, trigger, true);
-        addon.handleKeyEvent(rel2);
-        expect(addon.isFinalizing(), "must enter Finalizing");
-        staleSid = addon.activeSessionId();
-        {
-            std::scoped_lock lock(asrState->mutex);
-            staleCb = asrState->lastCallback;
-        }
-        fcitx::KeyEvent keyA(&icFinType, fcitx::Key(FcitxKey_a), false);
-        addon.handleKeyEvent(keyA);
-        expect(!keyA.filtered() && !keyA.accepted(),
+    h.add(90, [&]() { h.tapKey(icFinType, h.trigger); });
+    h.add(90, [&]() {
+        h.tapKey(icFinType, h.trigger);
+        expect(h.addon.isFinalizing(), "must enter Finalizing");
+        stale = h.captureSession();
+        expect(h.sendKey(icFinType, fcitx::Key(FcitxKey_a), false).passedThrough(),
                "manual typing key during Finalizing must pass through");
-        expect(!addon.isRecording() && !addon.isFinalizing(),
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
                "manual typing during Finalizing must return to Idle");
         expect(icFinType.lastPreedit.empty() &&
                    icFinType.inputPanel().auxUp().toString().empty(),
                "manual typing during Finalizing must clear UI");
         expect(icFinType.committed == std::vector<std::string>{"你好"},
                "manual typing during Finalizing must commit partial text");
-        if (staleCb) {
-            staleCb(AsrEvent{staleSid, AsrEventKind::Final, "LATE_TYPE"});
+        if (stale.cb) {
+            stale.cb(AsrEvent{stale.id, AsrEventKind::Final, "LATE_TYPE"});
         }
     });
-    runner.add(30, [&]() {
-        asrState->autoEmitFinalOnStop.store(true);
+    h.add(30, [&]() {
+        h.asrState->autoEmitFinalOnStop.store(true);
         expect(icFinType.committed == std::vector<std::string>{"你好"},
                "late Final after manual typing in Finalizing must not commit again");
     });
 
-    // 7. Focus switch during Finalizing cancels and never commits to either IC
-    TestInputContext icFocusA(instance);
-    icFocusA.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    TestInputContext icFocusB(instance);
-    icFocusB.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(90, [&]() {
-        asrState->autoEmitFinalOnStop.store(false);
-        addon.handleFocusIn(&icFocusA);
-        fcitx::KeyEvent press1(&icFocusA, trigger, false);
-        addon.handleKeyEvent(press1);
-        fcitx::KeyEvent rel1(&icFocusA, trigger, true);
-        addon.handleKeyEvent(rel1);
-    });
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press2(&icFocusA, trigger, false);
-        addon.handleKeyEvent(press2);
-        fcitx::KeyEvent rel2(&icFocusA, trigger, true);
-        addon.handleKeyEvent(rel2);
-        expect(addon.isFinalizing(), "must enter Finalizing");
-        staleSid = addon.activeSessionId();
-        {
-            std::scoped_lock lock(asrState->mutex);
-            staleCb = asrState->lastCallback;
-        }
-        addon.handleFocusOut(&icFocusA);
-        addon.handleFocusIn(&icFocusB);
-        expect(!addon.isRecording() && !addon.isFinalizing(),
-               "focusOut during Finalizing must cancel immediately");
-        expect(icFocusA.lastPreedit.empty() &&
-                   icFocusA.inputPanel().auxUp().toString().empty(),
-               "focusOut during Finalizing must clear UI on original IC");
-        if (staleCb) {
-            staleCb(AsrEvent{staleSid, AsrEventKind::Final, "LATE_FOCUS"});
-        }
-    });
-    runner.add(30, [&]() {
-        expect(icFocusA.committed.empty() && icFocusB.committed.empty(),
-               "late Final after focus switch must not commit to either IC");
-    });
-
-    // 8. Focus switch during Recording (even FocusIn(B) without FocusOut(A)) cancels cleanly
-    runner.add(90, [&]() {
-        asrState->autoEmitFinalOnStop.store(true);
-        addon.handleFocusIn(&icFocusA);
-        fcitx::KeyEvent press1(&icFocusA, trigger, false);
-        addon.handleKeyEvent(press1);
-        fcitx::KeyEvent rel1(&icFocusA, trigger, true);
-        addon.handleKeyEvent(rel1);
-    });
-    runner.add(90, [&]() {
-        addon.handleFocusIn(&icFocusB);
-        expect(!addon.isRecording() && !addon.isFinalizing(),
-               "FocusIn(B) without FocusOut(A) must cancel Recording");
-        expect(icFocusA.lastPreedit.empty(),
-               "FocusIn(B) must clear UI on original IC");
-    });
-    runner.add(30, [&]() {
-        expect(icFocusA.committed.empty() && icFocusB.committed.empty(),
-               "cancelled session on FocusIn(B) must not commit");
-    });
-
-    // 9. Client InputContextReset (e.g., arrow key / click) cancels active session
-    // so re-activating starts fresh instead of committing the previous text.
-    TestInputContext icReset(instance);
-    icReset.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(90, [&]() {
-        asrState->autoEmitFinalOnStop.store(true);
-        fcitx::KeyEvent press1(&icReset, trigger, false);
-        addon.handleKeyEvent(press1);
-        fcitx::KeyEvent rel1(&icReset, trigger, true);
-        addon.handleKeyEvent(rel1);
-    });
-    runner.add(90, [&]() {
-        expect(icReset.lastPreedit == "你好",
-               "reset test must have active preedit before reset");
-        addon.handleReset(&icReset);
-        expect(!addon.isRecording() && !addon.isFinalizing(),
-               "InputContextReset during Recording must cancel immediately");
-        expect(icReset.lastPreedit.empty() &&
-                   icReset.inputPanel().auxUp().toString().empty(),
-               "InputContextReset must clear UI");
-        expect(icReset.committed.empty(),
-               "InputContextReset must not commit previous recognition");
-    });
-    runner.add(90, [&]() {
-        // Re-activating starts a fresh recording instead of stopping/committing old one.
-        asrState->autoEmitFinalOnStop.store(false);
-        fcitx::KeyEvent press2(&icReset, trigger, false);
-        addon.handleKeyEvent(press2);
-        fcitx::KeyEvent rel2(&icReset, trigger, true);
-        addon.handleKeyEvent(rel2);
-        expect(addon.isRecording(),
-               "trigger after reset must start a new recording session");
-    });
-    runner.add(90, [&]() {
-        expect(icReset.committed.empty(),
-               "re-activating after reset must not commit previous text");
-
-        // Also verify reset cancels Finalizing and suppresses late Final.
-        fcitx::KeyEvent press3(&icReset, trigger, false);
-        addon.handleKeyEvent(press3);
-        fcitx::KeyEvent rel3(&icReset, trigger, true);
-        addon.handleKeyEvent(rel3);
-        expect(addon.isFinalizing(), "must enter Finalizing");
-        staleSid = addon.activeSessionId();
-        {
-            std::scoped_lock lock(asrState->mutex);
-            staleCb = asrState->lastCallback;
-        }
-        addon.handleReset(&icReset);
-        expect(!addon.isRecording() && !addon.isFinalizing(),
-               "InputContextReset during Finalizing must cancel immediately");
-        if (staleCb) {
-            staleCb(AsrEvent{staleSid, AsrEventKind::Final, "LATE_RESET"});
-        }
-    });
-    runner.add(30, [&]() {
-        asrState->autoEmitFinalOnStop.store(true);
-        expect(icReset.committed.empty(),
-               "late Final after reset in Finalizing must not commit");
-    });
-
-    // 10. Password / Disable ICs ignore trigger hotkey
-    TestInputContext icPassword(instance);
-    icPassword.setCapabilityFlags(fcitx::CapabilityFlag::Password);
-    TestInputContext icDisable(instance);
-    icDisable.setCapabilityFlags(fcitx::CapabilityFlag::Disable);
-    runner.add(90, [&]() {
-        fcitx::KeyEvent pressPw(&icPassword, trigger, false);
-        addon.handleKeyEvent(pressPw);
-        expect(!pressPw.filtered() && !pressPw.accepted(),
-               "Password IC must not consume trigger hotkey");
-        expect(!addon.isRecording(), "Password IC must not start recording");
-
-        fcitx::KeyEvent pressDis(&icDisable, trigger, false);
-        addon.handleKeyEvent(pressDis);
-        expect(!pressDis.filtered() && !pressDis.accepted(),
-               "Disable IC must not consume trigger hotkey");
-        expect(!addon.isRecording(), "Disable IC must not start recording");
-    });
-
     // 11. Pre-existing InputPanel state is cleared on startRecording,
     // and arrow key during Recording commits current partial text, stops, and passes through.
-    TestInputContext icPanel(instance);
-    icPanel.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(90, [&]() {
+    h.add(90, [&]() {
         icPanel.inputPanel().setPreedit(fcitx::Text("pinyin"));
         icPanel.inputPanel().setAuxDown(fcitx::Text("cand"));
-        fcitx::KeyEvent press(&icPanel, trigger, false);
-        addon.handleKeyEvent(press);
-        fcitx::KeyEvent rel(&icPanel, trigger, true);
-        addon.handleKeyEvent(rel);
-        expect(addon.isRecording(), "icPanel must start recording");
+        h.tapKey(icPanel, h.trigger);
+        expect(h.addon.isRecording(), "icPanel must start recording");
         expect(icPanel.inputPanel().preedit().empty() &&
                    icPanel.inputPanel().auxDown().empty(),
                "startRecording must reset pre-existing InputPanel state");
     });
-    runner.add(40, [&]() {
+    h.add(40, [&]() {
         expect(icPanel.lastPreedit == "你好",
                "icPanel must have active partial text before arrow key");
-        fcitx::KeyEvent arrow(&icPanel, fcitx::Key(FcitxKey_Left), false);
-        addon.handleKeyEvent(arrow);
-        expect(!arrow.filtered() && !arrow.accepted(),
+        expect(h.sendKey(icPanel, fcitx::Key(FcitxKey_Left), false).passedThrough(),
                "arrow key during Recording must pass through");
-        expect(!addon.isRecording() && !addon.isFinalizing(),
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
                "arrow key during Recording must stop immediately");
         expect(icPanel.lastPreedit.empty() &&
                    icPanel.inputPanel().auxUp().toString().empty(),
@@ -782,67 +669,127 @@ void testVoiceAddonFlows() {
                "arrow key during Recording must commit partial text");
     });
 
-    // 12. Long non-Preedit AuxUp preview truncates with "..." and invalid UTF-8 is sanitized
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press(&icNoPreedit, trigger, false);
-        addon.handleKeyEvent(press);
-        fcitx::KeyEvent rel(&icNoPreedit, trigger, true);
-        addon.handleKeyEvent(rel);
-        staleSid = addon.activeSessionId();
-        std::scoped_lock lock(asrState->mutex);
-        staleCb = asrState->lastCallback;
-    });
-    runner.add(50, [&]() {
-        std::string longCjk;
-        for (int i = 0; i < 40; ++i) {
-            longCjk += "中";
-        }
-        longCjk.push_back(static_cast<char>(0xFF)); // invalid UTF-8 byte
-        staleCb(AsrEvent{staleSid, AsrEventKind::Partial, longCjk});
-    });
-    runner.add(30, [&]() {
-        const std::string aux = icNoPreedit.inputPanel().auxUp().toString();
-        expect(aux.find("...") != std::string::npos,
-               "long non-Preedit AuxUp must be truncated with ellipsis");
-        expect(fcitx::utf8::validate(aux),
-               "sanitized AuxUp must be valid UTF-8");
-        staleCb(AsrEvent{staleSid, AsrEventKind::Final,
-                         std::string("ok\xFF" "done", 7)});
-    });
-    runner.add(30, [&]() {
-        expect(!icNoPreedit.committed.empty() &&
-                   icNoPreedit.committed.back() == "okdone",
-               "invalid UTF-8 bytes must be stripped from committed text");
-    });
-
     // 13. Cancelling during the 150ms tail window aborts cleanly without committing
-    TestInputContext icTail(instance);
-    icTail.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press1(&icTail, trigger, false);
-        addon.handleKeyEvent(press1);
-        fcitx::KeyEvent rel1(&icTail, trigger, true);
-        addon.handleKeyEvent(rel1);
-    });
-    runner.add(90, [&]() {
-        fcitx::KeyEvent press2(&icTail, trigger, false);
-        addon.handleKeyEvent(press2);
-        fcitx::KeyEvent rel2(&icTail, trigger, true);
-        addon.handleKeyEvent(rel2);
-        expect(addon.isFinalizing(), "must enter Finalizing tail window");
+    h.add(90, [&]() { h.tapKey(icTail, h.trigger); });
+    h.add(90, [&]() {
+        h.tapKey(icTail, h.trigger);
+        expect(h.addon.isFinalizing(), "must enter Finalizing tail window");
         expect(icTail.committed.empty(),
                "must not commit immediately during 150ms tail window");
-        fcitx::KeyEvent esc(&icTail, fcitx::Key(FcitxKey_Escape), false);
-        addon.handleKeyEvent(esc);
-        expect(!addon.isFinalizing(), "Escape cancels during tail window");
+        h.sendKey(icTail, fcitx::Key(FcitxKey_Escape), false);
+        expect(!h.addon.isFinalizing(), "Escape cancels during tail window");
     });
-    runner.add(60, [&]() {
+    h.add(60, [&]() {
         expect(icTail.committed.empty(),
                "cancelled tail window must never commit");
     });
 
-    runner.run();
-    std::cout << "[PASS] testVoiceAddonFlows\n";
+    h.run();
+    std::cout << "[PASS] testAddonCancelAndInterruptFlows\n";
+}
+
+void testAddonFocusAndResetFlows() {
+    AddonTestHarness h;
+    TestInputContext icFocusA(h.instance);
+    icFocusA.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    TestInputContext icFocusB(h.instance);
+    icFocusB.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    TestInputContext icReset(h.instance);
+    icReset.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    CapturedSession stale;
+
+    // 7. Focus switch during Finalizing cancels and never commits to either IC
+    h.add(1, [&]() {
+        h.asrState->autoEmitFinalOnStop.store(false);
+        h.addon.handleFocusIn(&icFocusA);
+        h.tapKey(icFocusA, h.trigger);
+    });
+    h.add(90, [&]() {
+        h.tapKey(icFocusA, h.trigger);
+        expect(h.addon.isFinalizing(), "must enter Finalizing");
+        stale = h.captureSession();
+        h.addon.handleFocusOut(&icFocusA);
+        h.addon.handleFocusIn(&icFocusB);
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
+               "focusOut during Finalizing must cancel immediately");
+        expect(icFocusA.lastPreedit.empty() &&
+                   icFocusA.inputPanel().auxUp().toString().empty(),
+               "focusOut during Finalizing must clear UI on original IC");
+        if (stale.cb) {
+            stale.cb(AsrEvent{stale.id, AsrEventKind::Final, "LATE_FOCUS"});
+        }
+    });
+    h.add(30, [&]() {
+        expect(icFocusA.committed.empty() && icFocusB.committed.empty(),
+               "late Final after focus switch must not commit to either IC");
+    });
+
+    // 8. Focus switch during Recording (even FocusIn(B) without FocusOut(A)) cancels cleanly
+    h.add(90, [&]() {
+        h.asrState->autoEmitFinalOnStop.store(true);
+        h.addon.handleFocusIn(&icFocusA);
+        h.tapKey(icFocusA, h.trigger);
+    });
+    h.add(90, [&]() {
+        h.addon.handleFocusIn(&icFocusB);
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
+               "FocusIn(B) without FocusOut(A) must cancel Recording");
+        expect(icFocusA.lastPreedit.empty(),
+               "FocusIn(B) must clear UI on original IC");
+    });
+    h.add(30, [&]() {
+        expect(icFocusA.committed.empty() && icFocusB.committed.empty(),
+               "cancelled session on FocusIn(B) must not commit");
+    });
+
+    // 9. Client InputContextReset (e.g., arrow key / click) cancels active session
+    // so re-activating starts fresh instead of committing the previous text.
+    h.add(90, [&]() {
+        h.asrState->autoEmitFinalOnStop.store(true);
+        h.tapKey(icReset, h.trigger);
+    });
+    h.add(90, [&]() {
+        expect(icReset.lastPreedit == "你好",
+               "reset test must have active preedit before reset");
+        h.addon.handleReset(&icReset);
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
+               "InputContextReset during Recording must cancel immediately");
+        expect(icReset.lastPreedit.empty() &&
+                   icReset.inputPanel().auxUp().toString().empty(),
+               "InputContextReset must clear UI");
+        expect(icReset.committed.empty(),
+               "InputContextReset must not commit previous recognition");
+    });
+    h.add(90, [&]() {
+        // Re-activating starts a fresh recording instead of stopping/committing old one.
+        h.asrState->autoEmitFinalOnStop.store(false);
+        h.tapKey(icReset, h.trigger);
+        expect(h.addon.isRecording(),
+               "trigger after reset must start a new recording session");
+    });
+    h.add(90, [&]() {
+        expect(icReset.committed.empty(),
+               "re-activating after reset must not commit previous text");
+
+        // Also verify reset cancels Finalizing and suppresses late Final.
+        h.tapKey(icReset, h.trigger);
+        expect(h.addon.isFinalizing(), "must enter Finalizing");
+        stale = h.captureSession();
+        h.addon.handleReset(&icReset);
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
+               "InputContextReset during Finalizing must cancel immediately");
+        if (stale.cb) {
+            stale.cb(AsrEvent{stale.id, AsrEventKind::Final, "LATE_RESET"});
+        }
+    });
+    h.add(30, [&]() {
+        h.asrState->autoEmitFinalOnStop.store(true);
+        expect(icReset.committed.empty(),
+               "late Final after reset in Finalizing must not commit");
+    });
+
+    h.run();
+    std::cout << "[PASS] testAddonFocusAndResetFlows\n";
 }
 
 } // namespace
@@ -851,7 +798,11 @@ int main() {
     try {
         testConfigRoundTrip();
         testHotkeyTracker();
-        testVoiceAddonFlows();
+        ScopedEnvDir cfgDir("XDG_CONFIG_HOME", "fcitx5_dictation_addon_cfg");
+        ScopedEnvDir dataDir("XDG_DATA_HOME", "fcitx5_dictation_addon_data");
+        testAddonBasicFlows();
+        testAddonCancelAndInterruptFlows();
+        testAddonFocusAndResetFlows();
         std::cout << "ALL ADDON TESTS PASSED\n";
         return 0;
     } catch (const std::exception &e) {
