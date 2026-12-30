@@ -624,6 +624,66 @@ void testVoiceAddonFlows() {
                "stopping unfocused IC must not commit to either IC");
     });
 
+    // 9. Client InputContextReset (e.g., arrow key / click) cancels active session
+    // so re-activating starts fresh instead of committing the previous text.
+    TestInputContext icReset(instance);
+    icReset.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    runner.add(10, [&]() {
+        asrState->autoEmitFinalOnStop.store(true);
+        fcitx::KeyEvent press1(&icReset, trigger, false);
+        addon.handleKeyEvent(press1);
+        fcitx::KeyEvent rel1(&icReset, trigger, true);
+        addon.handleKeyEvent(rel1);
+    });
+    runner.add(40, [&]() {
+        expect(icReset.lastPreedit == "你好",
+               "reset test must have active preedit before reset");
+        addon.handleReset(&icReset);
+        expect(!addon.isRecording() && !addon.isFinalizing(),
+               "InputContextReset during Recording must cancel immediately");
+        expect(icReset.lastPreedit.empty() &&
+                   icReset.inputPanel().auxUp().toString().empty(),
+               "InputContextReset must clear UI");
+        expect(icReset.committed.empty(),
+               "InputContextReset must not commit previous recognition");
+
+        // Re-activating starts a fresh recording instead of stopping/committing old one.
+        asrState->autoEmitFinalOnStop.store(false);
+        fcitx::KeyEvent press2(&icReset, trigger, false);
+        addon.handleKeyEvent(press2);
+        fcitx::KeyEvent rel2(&icReset, trigger, true);
+        addon.handleKeyEvent(rel2);
+        expect(addon.isRecording(),
+               "trigger after reset must start a new recording session");
+    });
+    runner.add(40, [&]() {
+        expect(icReset.committed.empty(),
+               "re-activating after reset must not commit previous text");
+
+        // Also verify reset cancels Finalizing and suppresses late Final.
+        fcitx::KeyEvent press3(&icReset, trigger, false);
+        addon.handleKeyEvent(press3);
+        fcitx::KeyEvent rel3(&icReset, trigger, true);
+        addon.handleKeyEvent(rel3);
+        expect(addon.isFinalizing(), "must enter Finalizing");
+        staleSid = addon.activeSessionId();
+        {
+            std::scoped_lock lock(asrState->mutex);
+            staleCb = asrState->lastCallback;
+        }
+        addon.handleReset(&icReset);
+        expect(!addon.isRecording() && !addon.isFinalizing(),
+               "InputContextReset during Finalizing must cancel immediately");
+        if (staleCb) {
+            staleCb(AsrEvent{staleSid, AsrEventKind::Final, "LATE_RESET"});
+        }
+    });
+    runner.add(30, [&]() {
+        asrState->autoEmitFinalOnStop.store(true);
+        expect(icReset.committed.empty(),
+               "late Final after reset in Finalizing must not commit");
+    });
+
     runner.run();
     std::cout << "[PASS] testVoiceAddonFlows\n";
 }

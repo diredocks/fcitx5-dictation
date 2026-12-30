@@ -59,6 +59,7 @@ public:
     void handleKeyEvent(fcitx::KeyEvent &event);
     void handleFocusIn(fcitx::InputContext *ic);
     void handleFocusOut(fcitx::InputContext *ic);
+    void handleReset(fcitx::InputContext *ic);
 
     const VoiceConfig &config() const noexcept { return config_; }
     bool isRecording() const noexcept {

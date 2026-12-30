@@ -103,6 +103,14 @@ VoiceAddon::VoiceAddon(fcitx::Instance *instance,
         }));
 
     eventHandlers_.emplace_back(instance_->watchEvent(
+        fcitx::EventType::InputContextReset,
+        fcitx::EventWatcherPhase::PreInputMethod,
+        [this](fcitx::Event &event) {
+            handleReset(static_cast<fcitx::InputContextEvent &>(event)
+                            .inputContext());
+        }));
+
+    eventHandlers_.emplace_back(instance_->watchEvent(
         fcitx::EventType::InputContextDestroyed,
         fcitx::EventWatcherPhase::PreInputMethod,
         [this](fcitx::Event &event) {
@@ -199,6 +207,15 @@ void VoiceAddon::handleFocusOut(fcitx::InputContext *ic) {
         cancelRecording();
     } else if (state_ == SessionPhase::Recording) {
         clearUI(ic);
+    }
+}
+
+void VoiceAddon::handleReset(fcitx::InputContext *ic) {
+    if (!ic || activeIC_.get() != ic) {
+        return;
+    }
+    if (state_ != SessionPhase::Idle) {
+        cancelRecording();
     }
 }
 
