@@ -44,7 +44,8 @@ HotkeyDecision HotkeyTracker::processKey(fcitx::Key rawKey,
     if (isRelease) {
         return handleRelease(physSym, mode, phase);
     }
-    return handlePress(physSym, normalizedKey, triggerKeys, phase);
+    return handlePress(physSym, rawKey.isModifier(), normalizedKey, triggerKeys,
+                       phase);
 }
 
 HotkeyDecision HotkeyTracker::handleRelease(fcitx::KeySym physSym,
@@ -78,6 +79,7 @@ HotkeyDecision HotkeyTracker::handleRelease(fcitx::KeySym physSym,
 }
 
 HotkeyDecision HotkeyTracker::handlePress(fcitx::KeySym physSym,
+                                          bool rawIsModifier,
                                           fcitx::Key normalizedKey,
                                           const fcitx::KeyList &triggerKeys,
                                           SessionPhase phase) {
@@ -104,6 +106,16 @@ HotkeyDecision HotkeyTracker::handlePress(fcitx::KeySym physSym,
         swallowReleaseSym_ = physSym;
         return {true, phase == SessionPhase::Recording ? HotkeyAction::Stop
                                                        : HotkeyAction::Cancel};
+    }
+
+    if (phase == SessionPhase::Finalizing) {
+        if (normalizedKey.check(fcitx::Key(FcitxKey_Escape))) {
+            return {true, HotkeyAction::Cancel};
+        }
+        if (!normalizedKey.isModifier() && !rawIsModifier) {
+            return {false, HotkeyAction::Cancel};
+        }
+        return {false, HotkeyAction::None};
     }
 
     if (phase != SessionPhase::Recording) {

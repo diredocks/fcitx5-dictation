@@ -39,7 +39,8 @@ public:
 private:
     HotkeyDecision handleRelease(fcitx::KeySym physSym, TriggerMode mode,
                                  SessionPhase phase);
-    HotkeyDecision handlePress(fcitx::KeySym physSym, fcitx::Key normalizedKey,
+    HotkeyDecision handlePress(fcitx::KeySym physSym, bool rawIsModifier,
+                               fcitx::Key normalizedKey,
                                const fcitx::KeyList &triggerKeys,
                                SessionPhase phase);
 

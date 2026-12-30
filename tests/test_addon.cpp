@@ -173,6 +173,7 @@ private:
 
 struct FakeAsrState {
     std::atomic<uint64_t> lastSessionId{0};
+    std::atomic<bool> autoEmitFinalOnStop{true};
     AsrSessionParams lastParams;
     AsrEventCallback lastCallback;
     std::mutex mutex;
@@ -199,6 +200,9 @@ public:
     }
 
     void stop() override {
+        if (!state_->autoEmitFinalOnStop.load()) {
+            return;
+        }
         AsrEventCallback cb;
         uint64_t sid = 0;
         {
@@ -288,6 +292,33 @@ void testHotkeyTracker() {
                            TriggerMode::TapOrHold, SessionPhase::Recording);
     expect(!d.consumeEvent && d.action == HotkeyAction::Cancel,
            "Alt_R + T chord must cancel and pass through");
+
+    // Finalizing: Escape cancels and consumes; pure modifier is ignored;
+    // manual typing cancels and passes through.
+    tracker.reset();
+    const fcitx::Key esc(FcitxKey_Escape);
+    d = tracker.processKey(esc, esc.normalize(), false, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Finalizing);
+    expect(d.consumeEvent && d.action == HotkeyAction::Cancel,
+           "Escape during Finalizing must cancel and consume");
+
+    const fcitx::Key ctrl(FcitxKey_Control_L);
+    d = tracker.processKey(ctrl, ctrl.normalize(), false, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Finalizing);
+    expect(!d.consumeEvent && d.action == HotkeyAction::None,
+           "pure modifier during Finalizing must not cancel");
+
+    const fcitx::Key letterA(FcitxKey_a);
+    d = tracker.processKey(letterA, letterA.normalize(), false, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Finalizing);
+    expect(!d.consumeEvent && d.action == HotkeyAction::Cancel,
+           "typing key during Finalizing must cancel and pass through");
+
+    const fcitx::Key bs(FcitxKey_BackSpace);
+    d = tracker.processKey(bs, bs.normalize(), false, triggers,
+                           TriggerMode::TapOrHold, SessionPhase::Finalizing);
+    expect(!d.consumeEvent && d.action == HotkeyAction::Cancel,
+           "BackSpace during Finalizing must cancel and pass through");
 
     std::cout << "[PASS] testHotkeyTracker\n";
 }
@@ -447,6 +478,84 @@ void testVoiceAddonFlows() {
     runner.add(30, [&]() {
         expect(icCancel.committed.empty(),
                "stale session event must never commit text");
+    });
+
+    // 5. Finalizing cancelled by Escape suppresses late Final
+    TestInputContext icFinEsc(instance);
+    icFinEsc.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    runner.add(10, [&]() {
+        asrState->autoEmitFinalOnStop.store(false);
+        fcitx::KeyEvent press1(&icFinEsc, trigger, false);
+        addon.handleKeyEvent(press1);
+        fcitx::KeyEvent rel1(&icFinEsc, trigger, true);
+        addon.handleKeyEvent(rel1);
+    });
+    runner.add(40, [&]() {
+        fcitx::KeyEvent press2(&icFinEsc, trigger, false);
+        addon.handleKeyEvent(press2);
+        fcitx::KeyEvent rel2(&icFinEsc, trigger, true);
+        addon.handleKeyEvent(rel2);
+        expect(addon.isFinalizing(), "must enter Finalizing");
+        staleSid = addon.activeSessionId();
+        {
+            std::scoped_lock lock(asrState->mutex);
+            staleCb = asrState->lastCallback;
+        }
+        fcitx::KeyEvent esc(&icFinEsc, fcitx::Key(FcitxKey_Escape), false);
+        addon.handleKeyEvent(esc);
+        expect(esc.filtered() && esc.accepted(),
+               "Escape during Finalizing must be accepted");
+        expect(!addon.isRecording() && !addon.isFinalizing(),
+               "Escape during Finalizing must return to Idle");
+        expect(icFinEsc.lastPreedit.empty() &&
+                   icFinEsc.inputPanel().auxUp().toString().empty(),
+               "Escape during Finalizing must clear UI");
+        if (staleCb) {
+            staleCb(AsrEvent{staleSid, AsrEventKind::Final, "LATE_ESC"});
+        }
+    });
+    runner.add(30, [&]() {
+        expect(icFinEsc.committed.empty(),
+               "late Final after Escape in Finalizing must not commit");
+    });
+
+    // 6. Finalizing cancelled by manual typing passes key through & suppresses late Final
+    TestInputContext icFinType(instance);
+    icFinType.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    runner.add(10, [&]() {
+        fcitx::KeyEvent press1(&icFinType, trigger, false);
+        addon.handleKeyEvent(press1);
+        fcitx::KeyEvent rel1(&icFinType, trigger, true);
+        addon.handleKeyEvent(rel1);
+    });
+    runner.add(40, [&]() {
+        fcitx::KeyEvent press2(&icFinType, trigger, false);
+        addon.handleKeyEvent(press2);
+        fcitx::KeyEvent rel2(&icFinType, trigger, true);
+        addon.handleKeyEvent(rel2);
+        expect(addon.isFinalizing(), "must enter Finalizing");
+        staleSid = addon.activeSessionId();
+        {
+            std::scoped_lock lock(asrState->mutex);
+            staleCb = asrState->lastCallback;
+        }
+        fcitx::KeyEvent keyA(&icFinType, fcitx::Key(FcitxKey_a), false);
+        addon.handleKeyEvent(keyA);
+        expect(!keyA.filtered() && !keyA.accepted(),
+               "manual typing key during Finalizing must pass through");
+        expect(!addon.isRecording() && !addon.isFinalizing(),
+               "manual typing during Finalizing must return to Idle");
+        expect(icFinType.lastPreedit.empty() &&
+                   icFinType.inputPanel().auxUp().toString().empty(),
+               "manual typing during Finalizing must clear UI");
+        if (staleCb) {
+            staleCb(AsrEvent{staleSid, AsrEventKind::Final, "LATE_TYPE"});
+        }
+    });
+    runner.add(30, [&]() {
+        asrState->autoEmitFinalOnStop.store(true);
+        expect(icFinType.committed.empty(),
+               "late Final after manual typing in Finalizing must not commit");
     });
 
     runner.run();
