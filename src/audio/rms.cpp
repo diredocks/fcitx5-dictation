@@ -5,13 +5,6 @@
 
 namespace fcitx::voice {
 
-namespace {
-
-constexpr std::array<const char *, 8> kWaveBlocks = {
-    "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
-
-} // namespace
-
 float computeRms(std::span<const int16_t> samples) noexcept {
     if (samples.empty()) {
         return 0.0f;
@@ -23,34 +16,6 @@ float computeRms(std::span<const int16_t> samples) noexcept {
     }
     const double rms = std::sqrt(sumSq / static_cast<double>(samples.size()));
     return static_cast<float>(std::clamp(rms, 0.0, 1.0));
-}
-
-void WaveformMeter::push(float rms) noexcept {
-    history_[writeIdx_] = std::clamp(rms, 0.0f, 1.0f);
-    writeIdx_ = (writeIdx_ + 1) % kBarCount;
-}
-
-void WaveformMeter::reset() noexcept {
-    history_.fill(0.0f);
-    writeIdx_ = 0;
-}
-
-float WaveformMeter::latest() const noexcept {
-    const std::size_t idx = (writeIdx_ + kBarCount - 1) % kBarCount;
-    return history_[idx];
-}
-
-std::string WaveformMeter::formatBars() const {
-    std::string out;
-    out.reserve(kBarCount * 4);
-    for (std::size_t i = 0; i < kBarCount; ++i) {
-        const std::size_t idx = (writeIdx_ + i) % kBarCount;
-        const float perceptual = std::sqrt(history_[idx]);
-        const int level =
-            std::clamp(static_cast<int>(std::lround(perceptual * 7.0f)), 0, 7);
-        out += kWaveBlocks[static_cast<std::size_t>(level)];
-    }
-    return out;
 }
 
 void SilenceTracker::configure(bool enabled, int durationMs,

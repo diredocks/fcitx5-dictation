@@ -131,7 +131,7 @@ void testAsyncWorker() {
     std::cout << "[PASS] testAsyncWorker\n";
 }
 
-void testRmsAndMeterAndSilence() {
+void testRmsAndSilence() {
     std::vector<int16_t> silence(160, 0);
     expect(computeRms(silence) == 0.0f, "RMS of silence must be 0");
 
@@ -144,14 +144,6 @@ void testRmsAndMeterAndSilence() {
     expect(sineRms > 0.34f && sineRms < 0.37f,
            "RMS of half-scale sine wave must be ~0.3535");
 
-    WaveformMeter meter;
-    meter.push(0.0f);
-    meter.push(0.5f);
-    expect(meter.latest() == 0.5f, "WaveformMeter latest mismatch");
-    expect(!meter.formatBars().empty(), "WaveformMeter bars must not be empty");
-    meter.reset();
-    expect(meter.latest() == 0.0f, "WaveformMeter reset must zero latest");
-
     SilenceTracker tracker;
     tracker.configure(true, 30, 0.025f, 0.015f);
     expect(!tracker.observe(0.0f, 100), "silence before speech must not fire");
@@ -159,7 +151,7 @@ void testRmsAndMeterAndSilence() {
     expect(!tracker.observe(0.0f, 20), "partial silence must not fire");
     expect(tracker.observe(0.0f, 10), "reaching silence duration must fire");
     expect(!tracker.observe(0.0f, 100), "silence timeout must fire only once");
-    std::cout << "[PASS] testRmsAndMeterAndSilence\n";
+    std::cout << "[PASS] testRmsAndSilence\n";
 }
 
 void testRingBuffer() {
@@ -281,7 +273,7 @@ int main() {
         testFdAndScopeExit();
         testCapsuleProtocol();
         testAsyncWorker();
-        testRmsAndMeterAndSilence();
+        testRmsAndSilence();
         testRingBuffer();
         testPulseCaptureAndAsrSkeletons();
         std::cout << "ALL COMMON/AUDIO/ASR TESTS PASSED\n";

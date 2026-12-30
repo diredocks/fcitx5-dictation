@@ -352,9 +352,8 @@ void testVoiceAddonFlows() {
     runner.add(40, [&]() {
         expect(icPreedit.lastPreedit == "你好",
                "Preedit-capable IC must show streaming ClientPreedit");
-        expect(icPreedit.inputPanel().auxUp().toString().find("🎤") !=
-                   std::string::npos,
-               "Classic AuxUp must show listening indicator");
+        expect(icPreedit.inputPanel().auxUp().toString() == "撰写中",
+               "Classic AuxUp must show 撰写中 while partial text streams");
 
         fcitx::KeyEvent press2(&icPreedit, trigger, false);
         addon.handleKeyEvent(press2);
@@ -382,9 +381,8 @@ void testVoiceAddonFlows() {
     runner.add(40, [&]() {
         expect(icNoPreedit.lastPreedit.empty(),
                "Non-Preedit IC must keep ClientPreedit empty");
-        expect(icNoPreedit.inputPanel().auxUp().toString().find("你好") !=
-                   std::string::npos,
-               "Non-Preedit IC must show partial text in AuxUp");
+        expect(icNoPreedit.inputPanel().auxUp().toString() == "撰写中 你好",
+               "Non-Preedit IC must show 撰写中 + partial text in AuxUp");
 
         fcitx::KeyEvent press2(&icNoPreedit, trigger, false);
         addon.handleKeyEvent(press2);

@@ -94,7 +94,7 @@ private:
     std::shared_ptr<PcmRingBuffer> activeBuffer_;
     CapsuleProxy capsuleProxy_;
     HotkeyTracker hotkeys_;
-    WaveformMeter meter_;
+    float latestRms_ = 0.0f;
 
     std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>>
         eventHandlers_;

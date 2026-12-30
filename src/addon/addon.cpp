@@ -1,5 +1,6 @@
 #include "addon/addon.h"
 
+#include <algorithm>
 #include <utility>
 
 #include <fcitx-config/iniparser.h>
@@ -54,22 +55,15 @@ void fillSurroundingText(fcitx::InputContext *ic, AsrSessionParams &params) {
     }
 }
 
-std::string formatClassicListeningAux(bool hasPreedit,
-                                      const std::string &partialText,
-                                      const WaveformMeter &meter) {
-    const std::string wave = meter.formatBars();
-    if (hasPreedit || partialText.empty()) {
-        return "🎤 聆听中 " + wave;
+std::string formatClassicAux(SessionPhase phase, bool hasPreedit,
+                             const std::string &partialText) {
+    if (!hasPreedit && !partialText.empty()) {
+        return "撰写中 " + partialText;
     }
-    return "🎤 " + wave + " " + partialText;
-}
-
-std::string formatClassicFinalizingAux(bool hasPreedit,
-                                       const std::string &partialText) {
-    if (hasPreedit || partialText.empty()) {
-        return "⏳ 识别中...";
+    if (phase == SessionPhase::Recording && partialText.empty()) {
+        return "录音中";
     }
-    return "⏳ " + partialText;
+    return "撰写中";
 }
 
 } // namespace
@@ -196,7 +190,7 @@ void VoiceAddon::startRecording(fcitx::InputContext *ic) {
 
     state_ = SessionPhase::Recording;
     partialText_.clear();
-    meter_.reset();
+    latestRms_ = 0.0f;
     activeBuffer_ = std::make_shared<PcmRingBuffer>();
 
     CaptureOptions captureOpts;
@@ -367,8 +361,10 @@ void VoiceAddon::handleWorkerEvent(const WorkerEvent &ev) {
         if (state_ != SessionPhase::Recording) {
             return;
         }
-        meter_.push(ev.rms);
-        updateUI(resolveTargetIC());
+        latestRms_ = std::clamp(ev.rms, 0.0f, 1.0f);
+        if (useCapsuleUI()) {
+            capsuleProxy_.updateListening(partialText_, latestRms_);
+        }
         return;
     case WorkerEventKind::SilenceTimeout:
         if (state_ == SessionPhase::Recording && !hotkeys_.isTriggerHeld()) {
@@ -408,18 +404,15 @@ void VoiceAddon::updateUI(fcitx::InputContext *ic) {
 
     if (useCapsuleUI()) {
         if (state_ == SessionPhase::Recording) {
-            capsuleProxy_.updateListening(partialText_, meter_.latest());
+            capsuleProxy_.updateListening(partialText_, latestRms_);
         } else if (state_ == SessionPhase::Finalizing) {
             capsuleProxy_.updateFinalizing(partialText_);
         }
         return;
     }
 
-    const std::string aux =
-        state_ == SessionPhase::Recording
-            ? formatClassicListeningAux(hasPreedit, partialText_, meter_)
-            : formatClassicFinalizingAux(hasPreedit, partialText_);
-    panel.setAuxUp(fcitx::Text(aux));
+    panel.setAuxUp(
+        fcitx::Text(formatClassicAux(state_, hasPreedit, partialText_)));
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }
 
