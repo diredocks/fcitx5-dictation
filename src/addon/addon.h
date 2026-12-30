@@ -11,6 +11,7 @@
 #include <fcitx-utils/trackableobject.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
+#include <fcitx/addonmanager.h>
 #include <fcitx/event.h>
 #include <fcitx/instance.h>
 
@@ -86,6 +87,7 @@ private:
     void updateUI(fcitx::InputContext *ic);
     void clearUI(fcitx::InputContext *ic);
     bool useCapsuleUI() const noexcept;
+    FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
 
     fcitx::Instance *instance_;
     DictationConfig config_;

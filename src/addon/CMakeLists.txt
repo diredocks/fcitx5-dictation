@@ -18,6 +18,7 @@ target_link_libraries(dictation_addon PUBLIC
     Fcitx5::Core
     Fcitx5::Config
     Fcitx5::Utils
+    Fcitx5::Module::Notifications
 )
 
 # Keep factory.cpp directly on the MODULE target so static archive

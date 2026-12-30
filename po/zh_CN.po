@@ -84,5 +84,8 @@ msgstr "撰写中"
 msgid "Composing: {}"
 msgstr "撰写中：{}"
 
+msgid "Voice Dictation"
+msgstr "语音听写"
+
 msgid "Voice input error: {}"
 msgstr "语音输入错误：{}"

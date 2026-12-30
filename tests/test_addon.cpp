@@ -701,6 +701,24 @@ void testAddonCancelAndInterruptFlows() {
                "cancelled tail window must never commit");
     });
 
+    // Error event clears UI, returns to Idle, and tolerates missing notifications addon
+    h.add(90, [&]() {
+        h.tapKey(icCancel, h.trigger);
+        stale = h.captureSession();
+    });
+    h.add(40, [&]() {
+        stale.cb(AsrEvent{stale.id, AsrEventKind::Error, "network failed"});
+    });
+    h.add(30, [&]() {
+        expect(!h.addon.isRecording() && !h.addon.isFinalizing(),
+               "Error event must return addon to Idle");
+        expect(icCancel.lastPreedit.empty() &&
+                   icCancel.inputPanel().auxUp().toString().empty(),
+               "Error event must clear UI");
+        expect(icCancel.committed.empty(),
+               "Error event must never commit text");
+    });
+
     h.run();
     std::cout << "[PASS] testAddonCancelAndInterruptFlows\n";
 }

@@ -13,6 +13,7 @@
 #include <fcitx/inputpanel.h>
 #include <fcitx/surroundingtext.h>
 #include <fcitx/text.h>
+#include <notifications_public.h>
 
 #include "common/utf8_utils.h"
 #include "processor/text_processor.h"
@@ -347,9 +348,13 @@ void DictationAddon::failSession(const std::string &errorText) {
     clearUI(ic);
     if (useCapsuleUI()) {
         capsuleProxy_.showError(errorText);
-    } else if (ic) {
-        instance_->showCustomInputMethodInformation(
-            ic, _("Voice input error: {}", errorText));
+        return;
+    }
+    FCITX_WARN() << "fcitx5-dictation error: " << errorText;
+    if (auto *notif = notifications()) {
+        notif->call<fcitx::INotifications::showTip>(
+            "fcitx5-dictation-error", "fcitx5-dictation", "dialog-error",
+            _("Voice Dictation"), _("Voice input error: {}", errorText), 5000);
     }
 }
 
