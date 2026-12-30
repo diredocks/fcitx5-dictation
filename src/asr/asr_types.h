@@ -28,7 +28,6 @@ struct AsrEvent {
 struct AsrSessionParams {
     uint64_t session_id = 0;
     std::string proxy_url;
-    bool proxy_for_doubao = false;
     std::vector<std::string> vocabulary;
     bool has_surrounding_text = false;
     std::string surrounding_text;

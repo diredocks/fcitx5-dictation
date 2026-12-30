@@ -220,10 +220,11 @@ void VoiceAddon::startRecording(fcitx::InputContext *ic) {
 
     AsrSessionParams params;
     params.session_id = sessionId;
-    params.proxy_url = config_.proxyUrl.value();
-    params.proxy_for_doubao = config_.proxyForDoubao.value();
-    params.vocabulary = config_.vocabulary.value();
-    fillSurroundingText(ic, params);
+    if (config_.engine.value() == AsrEngine::AgyCli) {
+        params.proxy_url = config_.agyCli.value().proxyUrl.value();
+        params.vocabulary = config_.agyCli.value().vocabulary.value();
+        fillSurroundingText(ic, params);
+    }
 
     activeProvider_ = asrFactory_(config_.engine.value(), reaper_);
     if (activeProvider_) {

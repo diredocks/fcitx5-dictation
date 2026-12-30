@@ -173,6 +173,7 @@ private:
 
 struct FakeAsrState {
     std::atomic<uint64_t> lastSessionId{0};
+    AsrSessionParams lastParams;
     AsrEventCallback lastCallback;
     std::mutex mutex;
 };
@@ -187,6 +188,7 @@ public:
         {
             std::scoped_lock lock(state_->mutex);
             state_->lastSessionId.store(params.session_id);
+            state_->lastParams = params;
             state_->lastCallback = callback;
         }
         if (callback) {
@@ -224,11 +226,11 @@ void testConfigRoundTrip() {
     cfg.triggerMode.setValue(TriggerMode::Hold);
     cfg.engine.setValue(AsrEngine::AgyCli);
     cfg.theme.setValue(UiTheme::Capsule);
-    cfg.proxyUrl.setValue("http://127.0.0.1:7890");
-    cfg.proxyForDoubao.setValue(true);
     cfg.silenceAutoStop.setValue(true);
     cfg.silenceDurationMs.setValue(3500);
-    cfg.vocabulary.setValue(std::vector<std::string>{"Fcitx5", "Antigravity"});
+    cfg.agyCli.mutableValue()->proxyUrl.setValue("http://127.0.0.1:7890");
+    cfg.agyCli.mutableValue()->vocabulary.setValue(
+        std::vector<std::string>{"Fcitx5", "Antigravity"});
 
     expect(fcitx::safeSaveAsIni(cfg, iniPath.string()),
            "safeSaveAsIni must succeed");
@@ -244,15 +246,14 @@ void testConfigRoundTrip() {
            "engine round-trip mismatch");
     expect(loaded.theme.value() == UiTheme::Capsule,
            "theme round-trip mismatch");
-    expect(loaded.proxyUrl.value() == "http://127.0.0.1:7890",
-           "proxyUrl round-trip mismatch");
-    expect(loaded.proxyForDoubao.value(), "proxyForDoubao mismatch");
     expect(loaded.silenceAutoStop.value(), "silenceAutoStop mismatch");
     expect(loaded.silenceDurationMs.value() == 3500,
            "silenceDurationMs mismatch");
-    expect(loaded.vocabulary.value() ==
+    expect(loaded.agyCli.value().proxyUrl.value() == "http://127.0.0.1:7890",
+           "agyCli.proxyUrl round-trip mismatch");
+    expect(loaded.agyCli.value().vocabulary.value() ==
                std::vector<std::string>{"Fcitx5", "Antigravity"},
-           "vocabulary mismatch");
+           "agyCli.vocabulary mismatch");
     std::cout << "[PASS] testConfigRoundTrip\n";
 }
 
@@ -316,6 +317,13 @@ void testVoiceAddonFlows() {
     };
 
     VoiceAddon addon(&instance, audioFactory, asrFactory);
+    {
+        fcitx::RawConfig raw;
+        raw.setValueByPath("Engine", "DoubaoIme");
+        raw.setValueByPath("AgyCli/ProxyUrl", "http://127.0.0.1:7890");
+        raw.setValueByPath("AgyCli/Vocabulary/0", "NixOS");
+        addon.setConfig(raw);
+    }
     const fcitx::Key trigger("Control+Alt+m");
 
     TestInputContext icPreedit(instance);
@@ -341,6 +349,13 @@ void testVoiceAddonFlows() {
         fcitx::KeyEvent rel1(&icPreedit, trigger, true);
         addon.handleKeyEvent(rel1);
         expect(addon.isRecording(), "tap release must keep recording active");
+        {
+            std::scoped_lock lock(asrState->mutex);
+            expect(asrState->lastParams.proxy_url.empty(),
+                   "Doubao session must not receive AgyCli proxy_url");
+            expect(asrState->lastParams.vocabulary.empty(),
+                   "Doubao session must not receive AgyCli vocabulary");
+        }
     });
     runner.add(40, [&]() {
         expect(icPreedit.lastPreedit == "你好",
