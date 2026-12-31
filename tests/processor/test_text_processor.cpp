@@ -78,3 +78,19 @@ TEST_CASE("processText chains UTF-8 sanitization and punctuation processing",
                       ProcessOptions{PunctuationMode::ReplaceWithSpace}) ==
           "天啊 他是谁");
 }
+
+TEST_CASE("processText adds CJK/Latin spacing unless disabled",
+          "[processor][text_processor]") {
+    CHECK(processText("我用了fcitx5输入", ProcessOptions{PunctuationMode::Smart}) ==
+          "我用了 fcitx5 输入");
+    CHECK(processText("我用了fcitx5输入",
+                      ProcessOptions{PunctuationMode::Smart, false}) ==
+          "我用了fcitx5输入");
+    CHECK(processText("圆周率是3.14，时间是10:30！",
+                      ProcessOptions{PunctuationMode::StripAll}) ==
+          "圆周率是 3.14 时间是 10:30");
+    const std::string once =
+        processText("你好world，2024年", ProcessOptions{PunctuationMode::Smart});
+    CHECK(once == "你好 world，2024 年");
+    CHECK(processText(once, ProcessOptions{PunctuationMode::Smart}) == once);
+}

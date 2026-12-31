@@ -345,7 +345,8 @@ void DictationAddon::finishSession(std::string commitText) {
     capsuleProxy_.hide();
     commitText = processText(
         commitText,
-        ProcessOptions{config_.textProcessing->punctuationMode.value()});
+        ProcessOptions{config_.textProcessing->punctuationMode.value(),
+                        config_.textProcessing->autoSpace.value()});
     if (!ic) {
         return;
     }
@@ -417,7 +418,8 @@ void DictationAddon::handleWorkerEvent(const WorkerEvent &ev) {
     case WorkerEventKind::Partial:
         partialText_ = processText(
             ev.text,
-            ProcessOptions{config_.textProcessing->punctuationMode.value()});
+            ProcessOptions{config_.textProcessing->punctuationMode.value(),
+                            config_.textProcessing->autoSpace.value()});
         updateUI(activeIC_.get());
         return;
     case WorkerEventKind::Final:

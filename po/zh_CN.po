@@ -60,6 +60,9 @@ msgstr "界面主题"
 msgid "Punctuation"
 msgstr "标点符号"
 
+msgid "Add Space Between Chinese and English"
+msgstr "中英文之间添加空格"
+
 msgid "Smart"
 msgstr "智能添加"
 

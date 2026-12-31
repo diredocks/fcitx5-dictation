@@ -51,6 +51,7 @@ dictation_add_test_suite(
     PREFIX processor
     SOURCES
         processor/test_text_processor.cpp
+        processor/test_spacing.cpp
     LIBS
         dictation_processor
 )

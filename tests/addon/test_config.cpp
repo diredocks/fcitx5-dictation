@@ -22,6 +22,7 @@ TEST_CASE("DictationConfig round-trips via INI and emits tooltips",
     cfg.theme.setValue(UiTheme::Capsule);
     cfg.textProcessing.mutableValue()->punctuationMode.setValue(
         PunctuationMode::ReplaceWithSpace);
+    cfg.textProcessing.mutableValue()->autoSpace.setValue(false);
     cfg.silenceDetection.mutableValue()->enabled.setValue(true);
     cfg.silenceDetection.mutableValue()->durationMs.setValue(3500);
     cfg.agyCli.mutableValue()->proxyUrl.setValue("http://127.0.0.1:7890");
@@ -37,6 +38,7 @@ TEST_CASE("DictationConfig round-trips via INI and emits tooltips",
     CHECK(loaded.theme.value() == UiTheme::Capsule);
     CHECK(loaded.textProcessing->punctuationMode.value() ==
           PunctuationMode::ReplaceWithSpace);
+    CHECK_FALSE(loaded.textProcessing->autoSpace.value());
     CHECK(loaded.silenceDetection->enabled.value());
     CHECK(loaded.silenceDetection->durationMs.value() == 3500);
     CHECK(loaded.agyCli->proxyUrl.value() == "http://127.0.0.1:7890");

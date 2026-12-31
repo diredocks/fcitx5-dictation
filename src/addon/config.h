@@ -36,7 +36,9 @@ FCITX_CONFIGURATION(
     TextProcessingConfig,
     fcitx::OptionWithAnnotation<PunctuationMode, PunctuationModeI18NAnnotation>
         punctuationMode{this, "PunctuationMode", _("Punctuation"),
-                        PunctuationMode::Smart};);
+                        PunctuationMode::Smart};
+    fcitx::Option<bool> autoSpace{
+        this, "AutoSpace", _("Add Space Between Chinese and English"), true};);
 
 FCITX_CONFIGURATION(
     SilenceDetectionConfig,

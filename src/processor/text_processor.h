@@ -9,10 +9,11 @@ namespace fcitx::dictation {
 
 struct ProcessOptions {
     PunctuationMode punctuation = PunctuationMode::Smart;
+    bool autoSpace = true;
 };
 
 /// Runs the dictation text processing pipeline (UTF-8 sanitization ->
-/// punctuation processing). Idempotent across all modes.
+/// punctuation processing -> CJK/Latin spacing). Idempotent across all modes.
 std::string processText(std::string_view text,
                         const ProcessOptions &options = {});
 
