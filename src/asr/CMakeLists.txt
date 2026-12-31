@@ -4,7 +4,7 @@ add_library(dictation_asr STATIC
     doubao/identity.cpp
     doubao/codec.cpp
     doubao/provider.cpp
-    agy_cli_provider.cpp
+    agy/provider.cpp
 )
 
 target_link_libraries(dictation_asr

@@ -63,6 +63,7 @@ dictation_add_test_suite(
         asr/doubao/test_codec.cpp
         asr/doubao/test_identity.cpp
         asr/doubao/test_provider.cpp
+        asr/agy/test_provider.cpp
     LIBS
         dictation_asr
         OpenSSL::Crypto
