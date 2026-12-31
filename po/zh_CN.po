@@ -6,30 +6,6 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-msgid "Doubao IME"
-msgstr "豆包输入法"
-
-msgid "WeType"
-msgstr "微信输入法"
-
-msgid "Qwen IME"
-msgstr "千问输入法"
-
-msgid "Baidu IME"
-msgstr "百度输入法"
-
-msgid "Sogou IME"
-msgstr "搜狗输入法"
-
-msgid "iFlytek IME"
-msgstr "讯飞输入法"
-
-msgid "Chatterfly"
-msgstr "Chatterfly"
-
-msgid "Antigravity CLI"
-msgstr "Antigravity CLI"
-
 msgid "Classic"
 msgstr "经典"
 
@@ -90,11 +66,23 @@ msgstr "静音时长（毫秒）"
 msgid "Only takes effect when silence auto-stop is enabled"
 msgstr "仅在启用静音自动停止时生效"
 
-msgid "Proxy URL"
-msgstr "代理地址"
+msgid "No ASR provider plugin is enabled"
+msgstr "未启用任何语音识别提供商插件"
 
-msgid "Only used when ASR Engine is set to Antigravity CLI"
-msgstr "仅在语音识别引擎选择 Antigravity CLI 时使用"
+msgid "Invalid ASR provider plugin: {}"
+msgstr "无效的语音识别提供商插件：{}"
+
+msgid "ASR provider plugin is not installed: {}"
+msgstr "语音识别提供商插件未安装：{}"
+
+msgid "ASR provider plugin is disabled: {}"
+msgstr "语音识别提供商插件已禁用：{}"
+
+msgid "Failed to load ASR provider plugin: {}"
+msgstr "加载语音识别提供商插件失败：{}"
+
+msgid "ASR provider plugin failed to start session: {}"
+msgstr "语音识别提供商插件启动会话失败：{}"
 
 msgid "Recording"
 msgstr "录音中"

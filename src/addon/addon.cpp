@@ -40,11 +40,18 @@ WorkerEventKind toWorkerEventKind(AsrEventKind kind) noexcept {
     return WorkerEventKind::Error;
 }
 
-void fillSurroundingText(fcitx::InputContext *ic, AsrSessionParams &params) {
+void fillSessionContext(fcitx::InputContext *ic,
+                        const AsrProviderPrivacy &privacy,
+                        AsrSessionParams &params) {
     if (!ic) {
         return;
     }
-    params.client_program = ic->program();
+    if (privacy.allow_client_program) {
+        params.client_program = ic->program();
+    }
+    if (!privacy.allow_surrounding_text) {
+        return;
+    }
     const auto &st = ic->surroundingText();
     if (!st.isValid()) {
         return;
@@ -77,12 +84,15 @@ std::string formatClassicAux(SessionPhase phase, bool hasPreedit,
 } // namespace
 
 DictationAddon::DictationAddon(fcitx::Instance *instance,
-                       AudioStreamFactory audioFactory,
-                       AsrProviderFactory asrFactory)
+                               AudioStreamFactory audioFactory,
+                               std::unique_ptr<AsrProviderHost> providerHost)
     : instance_(instance),
       aliveToken_(std::make_shared<bool>(true)),
       capture_(reaper_, std::move(audioFactory)),
-      asrFactory_(asrFactory ? std::move(asrFactory) : createAsrProvider) {
+      providerHost_(providerHost
+                        ? std::move(providerHost)
+                        : std::make_unique<FcitxAsrProviderHost>(
+                              instance_->addonManager())) {
     dispatcher_.attach(&instance_->eventLoop());
     reloadConfig();
 
@@ -132,9 +142,9 @@ DictationAddon::~DictationAddon() {
     finalizeTimer_.reset();
     capsuleProxy_.hide();
     capture_.cancel();
-    if (activeProvider_) {
-        activeProvider_->cancel();
-        activeProvider_.reset();
+    if (!activeProviderId_.empty()) {
+        providerHost_->cancelSession(activeProviderId_, activeSessionId_);
+        activeProviderId_.clear();
     }
     activeBuffer_.reset();
     reaper_.shutdown();
@@ -150,6 +160,11 @@ void DictationAddon::reloadConfig() {
 void DictationAddon::save() {
     fcitx::safeSaveAsIni(config_, fcitx::StandardPathsType::PkgConfig,
                          "conf/dictation.conf");
+}
+
+const fcitx::Configuration *DictationAddon::getConfig() const {
+    config_.engine.annotation().setProviders(providerHost_->listProviders());
+    return &config_;
 }
 
 void DictationAddon::setConfig(const fcitx::RawConfig &config) {
@@ -216,6 +231,23 @@ void DictationAddon::cancelIfActive(fcitx::InputContext *ic) {
 }
 
 void DictationAddon::startRecording(fcitx::InputContext *ic) {
+    std::string providerId = config_.engine.value();
+    if (providerId.empty()) {
+        const auto available = providerHost_->listProviders();
+        if (available.empty()) {
+            failSession(_("No ASR provider plugin is enabled"));
+            return;
+        }
+        providerId = available.front().id;
+    }
+
+    AsrProviderPrivacy privacy;
+    std::string error;
+    if (!providerHost_->queryPrivacy(providerId, privacy, error)) {
+        failSession(error);
+        return;
+    }
+
     finalizeTimer_.reset();
     ic->inputPanel().reset();
     activeIC_ = ic->watch();
@@ -258,20 +290,20 @@ void DictationAddon::startRecording(fcitx::InputContext *ic) {
 
     AsrSessionParams params;
     params.session_id = sessionId;
-    if (config_.engine.value() == AsrEngine::AgyCli) {
-        params.proxy_url = config_.agyCli->proxyUrl.value();
-        fillSurroundingText(ic, params);
-    }
+    fillSessionContext(ic, privacy, params);
 
-    activeProvider_ = asrFactory_(config_.engine.value(), reaper_);
-    if (activeProvider_) {
-        activeProvider_->start(
-            params, activeBuffer_, [this, weakAlive](AsrEvent ev) {
+    activeProviderId_ = providerId;
+    if (!providerHost_->startSession(
+            providerId, params, activeBuffer_,
+            [this, weakAlive](AsrEvent ev) {
                 postWorkerEvent(
                     weakAlive,
                     WorkerEvent{ev.session_id, toWorkerEventKind(ev.kind),
                                 std::move(ev.text), 0.0f});
-            });
+            },
+            error)) {
+        failSession(error);
+        return;
     }
 
     updateUI(ic);
@@ -288,8 +320,8 @@ void DictationAddon::stopRecording(bool withTailDelay) {
 
     state_ = SessionPhase::Finalizing;
     capture_.stop(withTailDelay ? kStopTailMs : 0);
-    if (!withTailDelay && activeProvider_) {
-        activeProvider_->stop();
+    if (!withTailDelay && !activeProviderId_.empty()) {
+        providerHost_->stopSession(activeProviderId_, activeSessionId_);
     }
     updateUI(activeIC_.get());
 
@@ -309,6 +341,9 @@ void DictationAddon::stopRecording(bool withTailDelay) {
 }
 
 fcitx::InputContext *DictationAddon::resetSessionState(bool cancelCapture) {
+    const uint64_t prevSessionId = activeSessionId_;
+    const std::string prevProviderId = std::move(activeProviderId_);
+    activeProviderId_.clear();
     activeSessionId_ = nextSessionId_++;
     finalizeTimer_.reset();
     state_ = SessionPhase::Idle;
@@ -319,9 +354,8 @@ fcitx::InputContext *DictationAddon::resetSessionState(bool cancelCapture) {
     } else {
         capture_.stop();
     }
-    if (activeProvider_) {
-        activeProvider_->cancel();
-        activeProvider_.reset();
+    if (!prevProviderId.empty()) {
+        providerHost_->cancelSession(prevProviderId, prevSessionId);
     }
     activeBuffer_.reset();
 
@@ -346,7 +380,7 @@ void DictationAddon::finishSession(std::string commitText) {
     commitText = processText(
         commitText,
         ProcessOptions{config_.textProcessing->punctuationMode.value(),
-                        config_.textProcessing->autoSpace.value()});
+                       config_.textProcessing->autoSpace.value()});
     if (!ic) {
         return;
     }
@@ -411,15 +445,15 @@ void DictationAddon::handleWorkerEvent(const WorkerEvent &ev) {
         }
         return;
     case WorkerEventKind::CaptureStopped:
-        if (state_ == SessionPhase::Finalizing && activeProvider_) {
-            activeProvider_->stop();
+        if (state_ == SessionPhase::Finalizing && !activeProviderId_.empty()) {
+            providerHost_->stopSession(activeProviderId_, activeSessionId_);
         }
         return;
     case WorkerEventKind::Partial:
         partialText_ = processText(
             ev.text,
             ProcessOptions{config_.textProcessing->punctuationMode.value(),
-                            config_.textProcessing->autoSpace.value()});
+                           config_.textProcessing->autoSpace.value()});
         updateUI(activeIC_.get());
         return;
     case WorkerEventKind::Final:

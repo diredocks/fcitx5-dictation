@@ -20,7 +20,7 @@
 #include <fcitx/instance.h>
 
 #include "addon/addon.h"
-#include "asr/asr_provider.h"
+#include "addon/provider_host.h"
 #include "support/fake_audio_backend.h"
 
 namespace fcitx::dictation::test {
@@ -105,20 +105,58 @@ protected:
 struct FakeAsrState {
     std::atomic<uint64_t> lastSessionId{0};
     std::atomic<bool> autoEmitFinalOnStop{true};
+    std::atomic<bool> allowSurroundingText{false};
+    std::atomic<bool> allowClientProgram{false};
+    std::atomic<int> startCount{0};
+    std::atomic<int> stopCount{0};
+    std::atomic<int> cancelCount{0};
+    std::string lastProviderId;
+    std::string queryError;
+    std::string startError;
+    std::vector<DiscoveredAsrProvider> providers{
+        {"dictation_asr_doubao", "Doubao IME"},
+        {"dictation_asr_agycli", "Antigravity CLI"},
+    };
     AsrSessionParams lastParams;
     AsrEventCallback lastCallback;
     std::mutex mutex;
 };
 
-class FakeAsrProvider final : public AsrProvider {
+class FakeAsrProviderHost final : public AsrProviderHost {
 public:
-    explicit FakeAsrProvider(std::shared_ptr<FakeAsrState> state)
+    explicit FakeAsrProviderHost(std::shared_ptr<FakeAsrState> state)
         : state_(std::move(state)) {}
 
-    void start(const AsrSessionParams &params, std::shared_ptr<PcmRingBuffer>,
-               AsrEventCallback callback) override {
+    std::vector<DiscoveredAsrProvider> listProviders() const override {
+        std::scoped_lock lock(state_->mutex);
+        return state_->providers;
+    }
+
+    bool queryPrivacy(const std::string &providerId, AsrProviderPrivacy &out,
+                      std::string &error) override {
+        std::scoped_lock lock(state_->mutex);
+        state_->lastProviderId = providerId;
+        if (!state_->queryError.empty()) {
+            error = state_->queryError;
+            return false;
+        }
+        out.allow_surrounding_text = state_->allowSurroundingText.load();
+        out.allow_client_program = state_->allowClientProgram.load();
+        return true;
+    }
+
+    bool startSession(const std::string &providerId,
+                      const AsrSessionParams &params,
+                      std::shared_ptr<PcmRingBuffer>,
+                      AsrEventCallback callback, std::string &error) override {
         {
             std::scoped_lock lock(state_->mutex);
+            if (!state_->startError.empty()) {
+                error = state_->startError;
+                return false;
+            }
+            state_->startCount.fetch_add(1);
+            state_->lastProviderId = providerId;
             state_->lastSessionId.store(params.session_id);
             state_->lastParams = params;
             state_->lastCallback = callback;
@@ -128,9 +166,11 @@ public:
             callback(
                 AsrEvent{params.session_id, AsrEventKind::Partial, "你好"});
         }
+        return true;
     }
 
-    void stop() override {
+    void stopSession(const std::string &, uint64_t) override {
+        state_->stopCount.fetch_add(1);
         if (!state_->autoEmitFinalOnStop.load()) {
             return;
         }
@@ -146,7 +186,9 @@ public:
         }
     }
 
-    void cancel() override {}
+    void cancelSession(const std::string &, uint64_t) override {
+        state_->cancelCount.fetch_add(1);
+    }
 
 private:
     std::shared_ptr<FakeAsrState> state_;
@@ -170,6 +212,7 @@ struct AddonTestHarness {
     char *argv[3] = {arg0, arg1, nullptr};
     fcitx::Instance instance{2, argv};
     std::shared_ptr<FakeAsrState> asrState = std::make_shared<FakeAsrState>();
+    std::atomic<int> audioOpenCount{0};
     DictationAddon addon;
     StepRunner runner;
     fcitx::Key trigger{"Control+Alt+m"};
@@ -177,18 +220,15 @@ struct AddonTestHarness {
     AddonTestHarness()
         : addon(
               &instance,
-              [](std::string &) -> std::unique_ptr<AudioCaptureBackend> {
+              [this](std::string &) -> std::unique_ptr<AudioCaptureBackend> {
+                  audioOpenCount.fetch_add(1);
                   return std::make_unique<FakeAudioBackend>(
                       std::vector<int16_t>(50, 3000));
               },
-              [state = asrState](AsrEngine, ThreadReaper &)
-                  -> std::unique_ptr<AsrProvider> {
-                  return std::make_unique<FakeAsrProvider>(state);
-              }),
+              std::make_unique<FakeAsrProviderHost>(asrState)),
           runner(instance.eventLoop()) {
         fcitx::RawConfig raw;
-        raw.setValueByPath("Engine", "DoubaoIme");
-        raw.setValueByPath("AgyCli/ProxyUrl", "http://127.0.0.1:7890");
+        raw.setValueByPath("Engine", "dictation_asr_doubao");
         addon.setConfig(raw);
     }
 

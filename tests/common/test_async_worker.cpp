@@ -6,7 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "common/async_worker.h"
+#include <fcitx5-dictation/async_worker.h>
 
 using namespace fcitx::dictation;
 

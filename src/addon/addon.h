@@ -19,10 +19,10 @@
 #include "addon/capsule_proxy.h"
 #include "addon/config.h"
 #include "addon/hotkey_tracker.h"
-#include "asr/asr_provider.h"
+#include "addon/provider_host.h"
 #include "audio/pulse_capture.h"
-#include "common/async_worker.h"
-#include "common/ring_buffer.h"
+#include <fcitx5-dictation/async_worker.h>
+#include <fcitx5-dictation/ring_buffer.h>
 
 namespace fcitx::dictation {
 
@@ -46,8 +46,8 @@ struct WorkerEvent {
 class DictationAddon final : public fcitx::AddonInstance {
 public:
     explicit DictationAddon(fcitx::Instance *instance,
-                        AudioStreamFactory audioFactory = {},
-                        AsrProviderFactory asrFactory = {});
+                            AudioStreamFactory audioFactory = {},
+                            std::unique_ptr<AsrProviderHost> providerHost = nullptr);
     ~DictationAddon() override;
 
     DictationAddon(const DictationAddon &) = delete;
@@ -57,7 +57,7 @@ public:
 
     void reloadConfig() override;
     void save() override;
-    const fcitx::Configuration *getConfig() const override { return &config_; }
+    const fcitx::Configuration *getConfig() const override;
     void setConfig(const fcitx::RawConfig &config) override;
 
     void handleKeyEvent(fcitx::KeyEvent &event);
@@ -92,14 +92,14 @@ private:
     FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
 
     fcitx::Instance *instance_;
-    DictationConfig config_;
+    mutable DictationConfig config_;
     fcitx::EventDispatcher dispatcher_;
     std::shared_ptr<bool> aliveToken_;
 
     ThreadReaper reaper_;
     PulseCapture capture_;
-    AsrProviderFactory asrFactory_;
-    std::unique_ptr<AsrProvider> activeProvider_;
+    std::unique_ptr<AsrProviderHost> providerHost_;
+    std::string activeProviderId_;
     std::shared_ptr<PcmRingBuffer> activeBuffer_;
     CapsuleProxy capsuleProxy_;
     HotkeyTracker hotkeys_;

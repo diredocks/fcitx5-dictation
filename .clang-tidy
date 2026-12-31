@@ -20,6 +20,6 @@ Checks: >-
   -performance-unnecessary-value-param,
   readability-const-return-type,
   readability-redundant-*
-HeaderFilterRegex: '^.*/src/.*'
+HeaderFilterRegex: '^.*/(src|include)/.*'
 ExcludeHeaderFilterRegex: '^/nix/store/.*'
 FormatStyle: none

@@ -1,6 +1,7 @@
 add_library(dictation_addon STATIC
     hotkey_tracker.cpp
     capsule_proxy.cpp
+    provider_host.cpp
     addon.cpp
 )
 
@@ -13,7 +14,7 @@ target_compile_definitions(dictation_addon PUBLIC
 target_link_libraries(dictation_addon PUBLIC
     dictation_common
     dictation_audio
-    dictation_asr
+    Fcitx5Dictation::AsrSDK
     dictation_processor
     Fcitx5::Core
     Fcitx5::Config
@@ -34,6 +35,7 @@ target_link_libraries(fcitx5-dictation PRIVATE
 
 set_target_properties(fcitx5-dictation PROPERTIES
     OUTPUT_NAME "fcitx5-dictation"
+    INSTALL_RPATH "$ORIGIN/..;${FCITX_INSTALL_LIBDIR}"
 )
 
 install(TARGETS fcitx5-dictation

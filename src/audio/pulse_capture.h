@@ -7,8 +7,8 @@
 #include <span>
 #include <string>
 
-#include "common/async_worker.h"
-#include "common/ring_buffer.h"
+#include <fcitx5-dictation/async_worker.h>
+#include <fcitx5-dictation/ring_buffer.h>
 
 namespace fcitx::dictation {
 

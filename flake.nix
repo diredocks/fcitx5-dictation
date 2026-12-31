@@ -1,5 +1,5 @@
 {
-  description = "Fcitx5 voice dictation addon (libfcitx5-dictation + Qt6 capsule helper)";
+  description = "Fcitx5 voice dictation core addon, plugin SDK, and Qt6 capsule helper";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -17,15 +17,9 @@
         gettext
         kdePackages.extra-cmake-modules
       ];
-      commonBuildInputs = pkgs: with pkgs; [
+      coreBuildInputs = pkgs: with pkgs; [
         fcitx5
         libpulseaudio
-        curl
-        openssl
-        zlib
-        libopus
-        nlohmann_json
-        protozero
         qt6.qtbase
         qt6.qtwayland
         kdePackages.layer-shell-qt
@@ -42,6 +36,8 @@
               root = ./.;
               fileset = pkgs.lib.fileset.unions [
                 ./CMakeLists.txt
+                ./cmake
+                ./include
                 ./src
                 ./tests
                 ./po
@@ -52,13 +48,10 @@
               pkgs.qt6.wrapQtAppsHook
             ];
 
-            buildInputs = commonBuildInputs pkgs;
+            buildInputs = coreBuildInputs pkgs;
+            checkInputs = with pkgs; [ catch2_3 ];
 
-            checkInputs = with pkgs; [
-              catch2_3
-            ];
-
-            # Keep libfcitx5-dictation.so completely untouched by Qt wrappers.
+            # Keep libfcitx5-dictation*.so completely untouched by Qt wrappers.
             dontWrapQtApps = true;
 
             postFixup = ''
@@ -100,9 +93,9 @@
               pkgs.clang-tools
             ];
 
-            buildInputs = commonBuildInputs pkgs ++ [
-              pkgs.catch2_3
-            ];
+            buildInputs = coreBuildInputs pkgs ++ (with pkgs; [
+              catch2_3
+            ]);
           };
         });
     };

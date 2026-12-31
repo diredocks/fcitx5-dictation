@@ -11,8 +11,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "audio/pulse_capture.h"
-#include "common/async_worker.h"
-#include "common/ring_buffer.h"
+#include <fcitx5-dictation/async_worker.h>
+#include <fcitx5-dictation/ring_buffer.h>
 #include "support/fake_audio_backend.h"
 
 using namespace fcitx::dictation;

@@ -14,13 +14,15 @@ A lightweight voice input addon for fcitx5
 - [ ] `Antigravity CLI` ASR engine
 - [ ] LLM post-processing plugin
 - [ ] Wayland `Capsule` overlay UI
-- [ ] Split ASR into standalone plugins
+- [x] Split ASR into standalone plugins
 - [ ] Floating-window preview via IME panel
 - [ ] OpenCC Integration
 
 ## Usage
 
 Configure in `fcitx5-configtool` -> Addons -> **Dictation**. Stored at `$XDG_CONFIG_HOME/fcitx5/conf/dictation.conf`.
+
+ASR providers are loaded on demand as separate `dictation_asr_*` Fcitx5 addons.
 
 ### Shortcuts
 

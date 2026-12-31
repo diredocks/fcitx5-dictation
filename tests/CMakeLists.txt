@@ -27,13 +27,13 @@ dictation_add_test_suite(
     PREFIX common
     SOURCES
         common/test_fd.cpp
-        common/test_file_utils.cpp
         common/test_utf8_utils.cpp
         common/test_capsule_protocol.cpp
         common/test_async_worker.cpp
         common/test_ring_buffer.cpp
     LIBS
         dictation_common
+        Fcitx5Dictation::AsrSDK
 )
 
 dictation_add_test_suite(
@@ -56,27 +56,15 @@ dictation_add_test_suite(
         dictation_processor
 )
 
-dictation_add_test_suite(
-    NAME test_asr
-    PREFIX asr
-    SOURCES
-        asr/test_asr_provider.cpp
-        asr/test_shared_utils.cpp
-        asr/doubao/test_codec.cpp
-        asr/doubao/test_identity.cpp
-        asr/doubao/test_provider.cpp
-        asr/wetype/test_provider.cpp
-        asr/qwen/test_provider.cpp
-        asr/baidu/test_provider.cpp
-        asr/sogou/test_provider.cpp
-        asr/ifly/test_provider.cpp
-        asr/chatterfly/test_provider.cpp
-        asr/agy/test_provider.cpp
-    LIBS
-        dictation_asr
-        OpenSSL::Crypto
-        ZLIB::ZLIB
-        nlohmann_json::nlohmann_json
+add_library(fcitx5-dictation-asr-mock MODULE
+    addon/mock_asr_provider_addon.cpp
+)
+target_link_libraries(fcitx5-dictation-asr-mock PRIVATE
+    Fcitx5Dictation::AsrSDK
+    dictation_compile_warnings
+)
+set_target_properties(fcitx5-dictation-asr-mock PROPERTIES
+    OUTPUT_NAME "fcitx5-dictation-asr-mock"
 )
 
 dictation_add_test_suite(
@@ -87,6 +75,15 @@ dictation_add_test_suite(
         addon/test_config.cpp
         addon/test_hotkey_tracker.cpp
         addon/test_addon.cpp
+        addon/test_provider_plugins.cpp
     LIBS
         dictation_addon
+)
+target_compile_definitions(test_addon PRIVATE
+    DICTATION_MAIN_ADDON_PATH="$<TARGET_FILE:fcitx5-dictation>"
+    DICTATION_MOCK_ADDON_PATH="$<TARGET_FILE:fcitx5-dictation-asr-mock>"
+)
+add_dependencies(test_addon
+    fcitx5-dictation
+    fcitx5-dictation-asr-mock
 )

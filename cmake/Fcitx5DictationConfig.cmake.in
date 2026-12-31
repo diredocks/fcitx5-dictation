@@ -1,0 +1,12 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+find_dependency(Threads)
+find_dependency(Fcitx5Core 5.1.12)
+find_dependency(Fcitx5Config)
+find_dependency(Fcitx5Utils)
+
+include("${CMAKE_CURRENT_LIST_DIR}/Fcitx5DictationTargets.cmake")
+
+check_required_components(Fcitx5Dictation)

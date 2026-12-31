@@ -6,7 +6,7 @@
 nix develop
 ```
 
-Dependencies: CMake >= 3.22, Ninja, C++20, Fcitx5 >= 5.1.12, `libpulse-simple`, `libcurl` >= 7.86, OpenSSL, zlib, opus, `nlohmann_json`, gettext. Optional: Qt6 Widgets, LayerShellQt, Catch2 v3.
+Dependencies: CMake >= 3.22, Ninja, C++20, Fcitx5 >= 5.1.12, `libpulse-simple`, gettext. Optional: Qt6 Widgets, LayerShellQt, Catch2 v3.
 
 ## Build
 
@@ -33,10 +33,10 @@ cmake --install build
 
 | Source | CMake Target | Tests | Test Target |
 | --- | --- | --- | --- |
+| `include/fcitx5-dictation`, `src/asr-sdk` | `dictation_asr_sdk` (`Fcitx5Dictation::AsrSDK`) | `tests/common` | `test_common` |
 | `src/common` | `dictation_common` | `tests/common` | `test_common` |
 | `src/audio` | `dictation_audio` | `tests/audio` | `test_audio` |
 | `src/processor` | `dictation_processor` | `tests/processor` | `test_processor` |
-| `src/asr` | `dictation_asr` | `tests/asr` | `test_asr` |
 | `src/addon` | `dictation_addon` / `fcitx5-dictation` | `tests/addon` | `test_addon` |
 | `src/capsule` | `fcitx5-dictation-capsule` | - | - |
 | `po` | `dictation_translations` | - | - |
@@ -46,7 +46,7 @@ Data flow:
 
 ```mermaid
 flowchart LR
-    HotkeyTracker --> DictationAddon --> PulseCapture --> PcmRingBuffer --> AsrProvider --> EventDispatcher --> TextProcessor --> InputContext
+    HotkeyTracker --> DictationAddon --> PulseCapture --> PcmRingBuffer --> AsrProviderAddon --> EventDispatcher --> TextProcessor --> InputContext
 ```
 
 ## Testing
@@ -54,7 +54,6 @@ flowchart LR
 ```bash
 ctest --test-dir build --output-on-failure -j 4
 ctest --test-dir build -R '^addon\.'
-./build/tests/test_asr "[doubao][codec]"
 ```
 
 - Do not call Catch2 macros from background threads or ASR callbacks. Capture errors and assert on the main thread.
@@ -85,5 +84,6 @@ run-clang-tidy -p build -quiet -warnings-as-errors='*' '^.*/src/.*\.cpp$'
 
 - C++20, zero warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Woverloaded-virtual -Wdouble-promotion` and `.clang-tidy`.
 - Keep `libfcitx5-dictation.so` Qt-free; capsule UI runs in `libexec/fcitx5-dictation-capsule` over a datagram `socketpair`.
+- ASR provider plugins link against `Fcitx5Dictation::AsrSDK` (`<fcitx5-dictation/asr_addon.h>`).
 - Dispatch `InputContext` and UI updates via `fcitx::EventDispatcher`.
 - Update `po/zh_CN.po` when changing user-facing strings.

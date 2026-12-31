@@ -10,6 +10,7 @@
 #include <fcitx-utils/keysymgen.h>
 #include <fcitx-utils/utf8.h>
 #include <fcitx/inputpanel.h>
+#include <fcitx/surroundingtext.h>
 #include <fcitx/text.h>
 
 #include "support/addon_test_harness.h"
@@ -27,7 +28,8 @@ TEST_CASE("Preedit-capable IC tap toggle streams ClientPreedit and commits Final
         REQUIRE(h.tapKey(ic, h.trigger).consumed());
         REQUIRE(h.addon.isRecording());
         std::scoped_lock lock(h.asrState->mutex);
-        CHECK(h.asrState->lastParams.proxy_url.empty());
+        CHECK_FALSE(h.asrState->lastParams.has_surrounding_text);
+        CHECK(h.asrState->lastParams.client_program.empty());
     });
     h.add(90, [&]() {
         CHECK(ic.lastPreedit == "你好");
@@ -415,7 +417,7 @@ TEST_CASE("Configured punctuation modes filter both Partial preedit and Final co
 
     auto setMode = [&](const char *mode) {
         fcitx::RawConfig raw;
-        raw.setValueByPath("Engine", "DoubaoIme");
+        raw.setValueByPath("Engine", "dictation_asr_doubao");
         raw.setValueByPath("TextProcessing/PunctuationMode", mode);
         h.addon.setConfig(raw);
     };
@@ -506,6 +508,80 @@ TEST_CASE("finishSession commits string before clearing client preedit",
         for (auto it = ic.events.rbegin() + 2; it != lastPartialIt; ++it) {
             CHECK(*it != "preedit:");
         }
+    });
+
+    h.run();
+}
+
+TEST_CASE("Privacy gate only forwards surrounding text and client program when "
+          "allowed by provider policy",
+          "[addon][privacy]") {
+    AddonTestHarness h;
+    TestInputContext ic(h.instance, "secret-editor");
+    ic.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+    ic.surroundingText().setText("hello world", 5, 5);
+
+    h.add(1, [&]() {
+        h.asrState->allowSurroundingText.store(false);
+        h.asrState->allowClientProgram.store(false);
+        h.tapKey(ic, h.trigger);
+        std::scoped_lock lock(h.asrState->mutex);
+        CHECK_FALSE(h.asrState->lastParams.has_surrounding_text);
+        CHECK(h.asrState->lastParams.surrounding_text.empty());
+        CHECK(h.asrState->lastParams.client_program.empty());
+    });
+    h.add(350, [&]() {
+        h.tapKey(ic, fcitx::Key(FcitxKey_Escape));
+        h.asrState->allowSurroundingText.store(true);
+        h.asrState->allowClientProgram.store(true);
+        REQUIRE(h.tapKey(ic, h.trigger).consumed());
+        REQUIRE(h.addon.isRecording());
+        std::scoped_lock lock(h.asrState->mutex);
+        CHECK(h.asrState->lastParams.has_surrounding_text);
+        CHECK(h.asrState->lastParams.surrounding_text == "hello world");
+        CHECK(h.asrState->lastParams.preceding_text == "hello");
+        CHECK(h.asrState->lastParams.following_text == " world");
+        CHECK(h.asrState->lastParams.client_program == "secret-editor");
+    });
+
+    h.run();
+}
+
+TEST_CASE("Disabled or missing configured provider fails without opening audio "
+          "or falling back",
+          "[addon][privacy]") {
+    AddonTestHarness h;
+    TestInputContext ic(h.instance);
+    ic.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+
+    h.add(1, [&]() {
+        {
+            std::scoped_lock lock(h.asrState->mutex);
+            h.asrState->queryError = "ASR provider plugin is disabled";
+        }
+        h.tapKey(ic, h.trigger);
+        CHECK_FALSE(h.addon.isRecording());
+        CHECK_FALSE(h.addon.isFinalizing());
+        CHECK(h.audioOpenCount.load() == 0);
+        CHECK(h.asrState->startCount.load() == 0);
+    });
+
+    h.run();
+}
+
+TEST_CASE("Empty Engine auto-selects the first enabled provider",
+          "[addon][config]") {
+    AddonTestHarness h;
+    TestInputContext ic(h.instance);
+    ic.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+
+    h.add(1, [&]() {
+        fcitx::RawConfig raw;
+        raw.setValueByPath("Engine", "");
+        h.addon.setConfig(raw);
+        h.tapKey(ic, h.trigger);
+        std::scoped_lock lock(h.asrState->mutex);
+        CHECK(h.asrState->lastProviderId == "dictation_asr_doubao");
     });
 
     h.run();

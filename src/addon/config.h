@@ -1,6 +1,8 @@
 #pragma once
 
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/enum.h>
@@ -9,15 +11,31 @@
 #include <fcitx-utils/i18n.h>
 #include <fcitx-utils/key.h>
 
-#include "asr/asr_types.h"
+#include "addon/provider_host.h"
 #include "processor/punctuation.h"
 
 namespace fcitx::dictation {
 
-FCITX_CONFIG_ENUM_NAME_WITH_I18N(AsrEngine, N_("Doubao IME"), N_("WeType"),
-                                 N_("Qwen IME"), N_("Baidu IME"),
-                                 N_("Sogou IME"), N_("iFlytek IME"),
-                                 N_("Chatterfly"), N_("Antigravity CLI"));
+struct AsrEngineAnnotation {
+    void setProviders(std::vector<DiscoveredAsrProvider> providers) {
+        providers_ = std::move(providers);
+    }
+
+    bool skipDescription() const { return false; }
+    bool skipSave() const { return false; }
+
+    void dumpDescription(fcitx::RawConfig &config) const {
+        config.setValueByPath("IsEnum", "True");
+        for (std::size_t i = 0; i < providers_.size(); ++i) {
+            const std::string idx = std::to_string(i);
+            config.setValueByPath("Enum/" + idx, providers_[i].id);
+            config.setValueByPath("EnumI18n/" + idx, providers_[i].displayName);
+        }
+    }
+
+private:
+    std::vector<DiscoveredAsrProvider> providers_;
+};
 
 enum class UiTheme { Classic, Capsule };
 FCITX_CONFIG_ENUM_NAME_WITH_I18N(UiTheme, N_("Classic"), N_("Capsule"));
@@ -56,14 +74,6 @@ FCITX_CONFIGURATION(
                 _("Only takes effect when silence auto-stop is enabled"))};);
 
 FCITX_CONFIGURATION(
-    AgyCliConfig,
-    fcitx::OptionWithAnnotation<std::string, fcitx::ToolTipAnnotation> proxyUrl{
-        this, "ProxyUrl", _("Proxy URL"), "", fcitx::NoConstrain<std::string>(),
-        fcitx::DefaultMarshaller<std::string>(),
-        fcitx::ToolTipAnnotation(
-            _("Only used when ASR Engine is set to Antigravity CLI"))};);
-
-FCITX_CONFIGURATION(
     DictationConfig,
     fcitx::KeyListOption triggerKey{
         this,
@@ -76,14 +86,13 @@ FCITX_CONFIGURATION(
     fcitx::OptionWithAnnotation<TriggerMode, TriggerModeI18NAnnotation>
         triggerMode{this, "TriggerMode", _("Trigger Mode"),
                     TriggerMode::TapOrHold};
-    fcitx::OptionWithAnnotation<AsrEngine, AsrEngineI18NAnnotation> engine{
-        this, "Engine", _("ASR Engine"), AsrEngine::DoubaoIme};
+    fcitx::OptionWithAnnotation<std::string, AsrEngineAnnotation> engine{
+        this, "Engine", _("ASR Engine"), ""};
     fcitx::OptionWithAnnotation<UiTheme, UiThemeI18NAnnotation> theme{
         this, "Theme", _("UI Theme"), UiTheme::Classic};
     fcitx::Option<TextProcessingConfig> textProcessing{
         this, "TextProcessing", _("Text Processing")};
     fcitx::Option<SilenceDetectionConfig> silenceDetection{
-        this, "SilenceDetection", _("Silence Auto-stop")};
-    fcitx::Option<AgyCliConfig> agyCli{this, "AgyCli", _("Antigravity CLI")};);
+        this, "SilenceDetection", _("Silence Auto-stop")};);
 
 } // namespace fcitx::dictation

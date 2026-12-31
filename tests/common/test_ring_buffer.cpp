@@ -6,7 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "common/ring_buffer.h"
+#include <fcitx5-dictation/ring_buffer.h>
 
 using namespace fcitx::dictation;
 

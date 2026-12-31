@@ -1,8 +1,5 @@
 add_library(dictation_common STATIC
-    async_worker.cpp
-    ring_buffer.cpp
     capsule_protocol.cpp
-    file_utils.cpp
     utf8_utils.cpp
 )
 
