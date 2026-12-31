@@ -4,7 +4,7 @@ A lightweight voice input addon for fcitx5
 
 ## Features
 
-- Streaming ASR via Doubao IME
+- Streaming ASR via various provider
 - Tap, toggle, or hold triggers (including bare modifiers)
 - Punctuation processing and optional silence auto-stop
 - Native preview and error notifications
