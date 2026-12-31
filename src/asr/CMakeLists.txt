@@ -8,6 +8,13 @@ add_library(dictation_asr STATIC
     doubao/identity.cpp
     doubao/codec.cpp
     doubao/provider.cpp
+    wetype/codec.cpp
+    wetype/provider.cpp
+    qwen/provider.cpp
+    baidu/provider.cpp
+    sogou/provider.cpp
+    ifly/provider.cpp
+    chatterfly/provider.cpp
     agy/provider.cpp
 )
 

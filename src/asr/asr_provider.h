@@ -49,6 +49,12 @@ using AsrProviderFactory =
     std::function<std::unique_ptr<AsrProvider>(AsrEngine, ThreadReaper &)>;
 
 std::unique_ptr<AsrProvider> createDoubaoImeProvider(ThreadReaper &reaper);
+std::unique_ptr<AsrProvider> createWeTypeProvider(ThreadReaper &reaper);
+std::unique_ptr<AsrProvider> createQwenImeProvider(ThreadReaper &reaper);
+std::unique_ptr<AsrProvider> createBaiduImeProvider(ThreadReaper &reaper);
+std::unique_ptr<AsrProvider> createSogouImeProvider(ThreadReaper &reaper);
+std::unique_ptr<AsrProvider> createIflytekImeProvider(ThreadReaper &reaper);
+std::unique_ptr<AsrProvider> createChatterflyProvider(ThreadReaper &reaper);
 std::unique_ptr<AsrProvider> createAgyCliProvider(ThreadReaper &reaper);
 std::unique_ptr<AsrProvider> createAsrProvider(AsrEngine engine,
                                                ThreadReaper &reaper);

@@ -64,6 +64,12 @@ dictation_add_test_suite(
         asr/doubao/test_codec.cpp
         asr/doubao/test_identity.cpp
         asr/doubao/test_provider.cpp
+        asr/wetype/test_provider.cpp
+        asr/qwen/test_provider.cpp
+        asr/baidu/test_provider.cpp
+        asr/sogou/test_provider.cpp
+        asr/ifly/test_provider.cpp
+        asr/chatterfly/test_provider.cpp
         asr/agy/test_provider.cpp
     LIBS
         dictation_asr
