@@ -33,7 +33,7 @@ dictation_add_test_suite(
         common/test_ring_buffer.cpp
     LIBS
         dictation_common
-        Fcitx5Dictation::AsrSDK
+        Fcitx5Dictation::SDK
 )
 
 dictation_add_test_suite(
@@ -60,7 +60,7 @@ add_library(fcitx5-dictation-asr-mock MODULE
     addon/mock_asr_provider_addon.cpp
 )
 target_link_libraries(fcitx5-dictation-asr-mock PRIVATE
-    Fcitx5Dictation::AsrSDK
+    Fcitx5Dictation::SDK
     dictation_compile_warnings
 )
 set_target_properties(fcitx5-dictation-asr-mock PROPERTIES

@@ -1,5 +1,5 @@
 #include "common/capsule_protocol.h"
-#include "common/utf8_utils.h"
+#include <fcitx5-dictation/utf8_utils.h>
 
 #include <fcntl.h>
 #include <sys/socket.h>

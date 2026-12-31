@@ -1,7 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/capsule_protocol.h"
-#include "common/fd.h"
+#include <fcitx5-dictation/fd.h>
 
 using namespace fcitx::dictation;
 

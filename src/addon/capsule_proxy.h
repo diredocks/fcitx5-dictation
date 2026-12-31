@@ -3,7 +3,7 @@
 #include <string_view>
 
 #include "common/capsule_protocol.h"
-#include "common/fd.h"
+#include <fcitx5-dictation/fd.h>
 
 namespace fcitx::dictation {
 

@@ -2,7 +2,7 @@
 
 #include <cstddef>
 
-#include "common/utf8_utils.h"
+#include <fcitx5-dictation/utf8_utils.h>
 
 namespace fcitx::dictation {
 

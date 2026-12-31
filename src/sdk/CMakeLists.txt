@@ -1,28 +1,29 @@
 include(CMakePackageConfigHelpers)
 
-add_library(dictation_asr_sdk SHARED
+add_library(dictation_sdk SHARED
     async_worker.cpp
     ring_buffer.cpp
+    utf8_utils.cpp
     asr_provider.cpp
     asr_addon.cpp
 )
-add_library(Fcitx5Dictation::AsrSDK ALIAS dictation_asr_sdk)
+add_library(Fcitx5Dictation::SDK ALIAS dictation_sdk)
 
-set_target_properties(dictation_asr_sdk PROPERTIES
-    OUTPUT_NAME "fcitx5-dictation-asr-sdk"
-    EXPORT_NAME "AsrSDK"
+set_target_properties(dictation_sdk PROPERTIES
+    OUTPUT_NAME "fcitx5-dictation-sdk"
+    EXPORT_NAME "SDK"
     VERSION "${PROJECT_VERSION}"
     SOVERSION "${PROJECT_VERSION_MAJOR}"
     INSTALL_RPATH "$ORIGIN;${FCITX_INSTALL_LIBDIR}"
 )
 
-target_include_directories(dictation_asr_sdk
+target_include_directories(dictation_sdk
     PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${FCITX_INSTALL_INCLUDEDIR}>
 )
 
-target_link_libraries(dictation_asr_sdk
+target_link_libraries(dictation_sdk
     PUBLIC
         Fcitx5::Core
         Fcitx5::Config
@@ -32,7 +33,7 @@ target_link_libraries(dictation_asr_sdk
         $<BUILD_INTERFACE:dictation_compile_warnings>
 )
 
-install(TARGETS dictation_asr_sdk
+install(TARGETS dictation_sdk
     EXPORT Fcitx5DictationTargets
     LIBRARY DESTINATION "${FCITX_INSTALL_LIBDIR}"
 )

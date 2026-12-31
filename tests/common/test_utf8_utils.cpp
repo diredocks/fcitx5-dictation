@@ -2,7 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "common/utf8_utils.h"
+#include <fcitx5-dictation/utf8_utils.h>
 
 using namespace fcitx::dictation;
 

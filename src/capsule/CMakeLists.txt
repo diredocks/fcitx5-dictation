@@ -3,6 +3,7 @@ find_package(LayerShellQt REQUIRED)
 
 add_executable(fcitx5-dictation-capsule
     main.cpp
+    ${PROJECT_SOURCE_DIR}/src/sdk/utf8_utils.cpp
 )
 
 target_link_libraries(fcitx5-dictation-capsule PRIVATE

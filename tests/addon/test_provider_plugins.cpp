@@ -16,7 +16,7 @@
 
 #include <fcitx5-dictation/asr_addon.h>
 #include <fcitx5-dictation/ring_buffer.h>
-#include "common/fd.h"
+#include <fcitx5-dictation/fd.h>
 
 namespace {
 

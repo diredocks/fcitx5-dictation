@@ -33,7 +33,7 @@ cmake --install build
 
 | Source | CMake Target | Tests | Test Target |
 | --- | --- | --- | --- |
-| `include/fcitx5-dictation`, `src/asr-sdk` | `dictation_asr_sdk` (`Fcitx5Dictation::AsrSDK`) | `tests/common` | `test_common` |
+| `include/fcitx5-dictation`, `src/sdk` | `dictation_sdk` (`Fcitx5Dictation::SDK`) | `tests/common` | `test_common` |
 | `src/common` | `dictation_common` | `tests/common` | `test_common` |
 | `src/audio` | `dictation_audio` | `tests/audio` | `test_audio` |
 | `src/processor` | `dictation_processor` | `tests/processor` | `test_processor` |
@@ -84,6 +84,6 @@ run-clang-tidy -p build -quiet -warnings-as-errors='*' '^.*/src/.*\.cpp$'
 
 - C++20, zero warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Woverloaded-virtual -Wdouble-promotion` and `.clang-tidy`.
 - Keep `libfcitx5-dictation.so` Qt-free; capsule UI runs in `libexec/fcitx5-dictation-capsule` over a datagram `socketpair`.
-- ASR provider plugins link against `Fcitx5Dictation::AsrSDK` (`<fcitx5-dictation/asr_addon.h>`).
+- ASR provider plugins link against `Fcitx5Dictation::SDK` (`<fcitx5-dictation/asr_addon.h>`).
 - Dispatch `InputContext` and UI updates via `fcitx::EventDispatcher`.
 - Update `po/zh_CN.po` when changing user-facing strings.

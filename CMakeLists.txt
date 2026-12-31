@@ -32,7 +32,7 @@ find_package(Gettext REQUIRED)
 
 pkg_check_modules(PULSE_SIMPLE REQUIRED IMPORTED_TARGET libpulse-simple)
 
-add_subdirectory(src/asr-sdk)
+add_subdirectory(src/sdk)
 add_subdirectory(src/common)
 add_subdirectory(src/audio)
 add_subdirectory(src/processor)

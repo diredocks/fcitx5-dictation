@@ -1,6 +1,6 @@
 #include "processor/text_processor.h"
 
-#include "common/utf8_utils.h"
+#include <fcitx5-dictation/utf8_utils.h>
 #include "processor/spacing.h"
 
 namespace fcitx::dictation {

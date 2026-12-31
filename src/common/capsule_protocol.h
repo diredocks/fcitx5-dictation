@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "common/fd.h"
+#include <fcitx5-dictation/fd.h>
 
 namespace fcitx::dictation {
 

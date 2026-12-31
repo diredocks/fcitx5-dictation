@@ -5,5 +5,6 @@ add_library(dictation_processor STATIC
 )
 
 target_link_libraries(dictation_processor PUBLIC
-    dictation_common
+    Fcitx5Dictation::SDK
+    dictation_compile_warnings
 )
