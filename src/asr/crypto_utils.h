@@ -28,6 +28,7 @@ std::string generateRandomHex(std::size_t numBytes, bool uppercase = false);
 std::string generateRandomLowerAscii(std::size_t length);
 
 // Encodings
+std::string toUpperAscii(std::string_view input);
 std::string hexEncode(std::span<const uint8_t> data, bool uppercase = false);
 std::string base64Encode(std::span<const uint8_t> data);
 std::string urlEncodeRfc3986(std::string_view input);

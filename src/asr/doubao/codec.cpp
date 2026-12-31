@@ -21,15 +21,6 @@ std::string trim(std::string_view v) {
 
 } // namespace
 
-void appendVarint(std::vector<uint8_t> &out, uint64_t value) {
-    pb::appendVarint(out, value);
-}
-
-bool decodeVarint(std::span<const uint8_t> data, std::size_t &index,
-                  uint64_t &value) {
-    return pb::decodeVarint(data, index, value);
-}
-
 std::vector<uint8_t> serializeWsRequest(const WsRequest &req) {
     pb::Writer w;
     if (!req.token.empty()) w.str(1, req.token);

@@ -21,17 +21,11 @@ using namespace fcitx::dictation;
 
 namespace {
 
-std::span<const uint8_t> asBytes(std::string_view s) {
-    return std::span<const uint8_t>(
-        reinterpret_cast<const uint8_t *>(s.data()), s.size());
-}
-
 std::vector<uint8_t> rawInflate(std::span<const uint8_t> input) {
     z_stream zs{};
     REQUIRE(inflateInit2(&zs, -15) == Z_OK);
     auto guard = makeScopeExit([&zs]() { inflateEnd(&zs); });
-    zs.next_in =
-        const_cast<Bytef *>(reinterpret_cast<const Bytef *>(input.data()));
+    zs.next_in = const_cast<Bytef *>(input.data());
     zs.avail_in = static_cast<uInt>(input.size());
     std::vector<uint8_t> out;
     std::array<uint8_t, 1024> chunk{};
@@ -52,7 +46,7 @@ std::vector<uint8_t> rawInflate(std::span<const uint8_t> input) {
 TEST_CASE("pb::Writer and pb::Message round-trip unconditional fields",
           "[asr][shared][pb]") {
     pb::Writer w;
-    w.varint(1, 0).str(2, "").kv(3, "k", "v").bytes(4, asBytes("abc"));
+    w.varint(1, 0).str(2, "").kv(3, "k", "v").bytes(4, crypto::asBytes("abc"));
     const auto wire = std::move(w).take();
 
     pb::Message msg;
@@ -82,24 +76,25 @@ TEST_CASE("pb::Writer and pb::Message round-trip unconditional fields",
 
 TEST_CASE("crypto helpers compute expected hashes, encodings, and dates",
           "[asr][shared][crypto]") {
-    CHECK(crypto::hexEncode(crypto::md5(asBytes("abc")), false) ==
+    CHECK(crypto::hexEncode(crypto::md5(crypto::asBytes("abc")), false) ==
           "900150983cd24fb0d6963f7d28e17f72");
-    CHECK(crypto::hexEncode(crypto::sha256(asBytes("abc")), false) ==
+    CHECK(crypto::hexEncode(crypto::sha256(crypto::asBytes("abc")), false) ==
           "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     CHECK(crypto::urlEncodeRfc3986("a-b_c.d~e+/= ") == "a-b_c.d~e%2B%2F%3D%20");
     CHECK(crypto::formatHttpGmtDate(0) == "Thu, 01 Jan 1970 00:00:00 GMT");
 
     // Raw deflate + CRC32 round-trip
     const std::string payload = "hello baidu deflate hello baidu deflate";
-    const auto defl = crypto::rawDeflateCompress(asBytes(payload));
+    const auto defl = crypto::rawDeflateCompress(crypto::asBytes(payload));
     const auto infl = rawInflate(defl);
     CHECK(std::string(infl.begin(), infl.end()) == payload);
-    CHECK(crypto::crc32Checksum(asBytes("123456789")) == 0xCBF43926U);
+    CHECK(crypto::crc32Checksum(crypto::asBytes("123456789")) == 0xCBF43926U);
 
     // AES-256-ECB round-trip
     std::array<uint8_t, 32> key{};
     key.fill(0x42);
-    const auto enc = crypto::aes256EcbEncrypt(key, asBytes("secret message"));
+    const auto enc =
+        crypto::aes256EcbEncrypt(key, crypto::asBytes("secret message"));
     std::vector<uint8_t> dec;
     std::string err;
     REQUIRE(crypto::aes256EcbDecrypt(key, enc, dec, err));
@@ -130,7 +125,8 @@ TEST_CASE("crypto::rsaOaepSha256Encrypt uses SHA-256 for both OAEP and MGF1",
     const std::string secret = "0123456789abcdef0123456789abcdef";
     std::vector<uint8_t> cipher;
     std::string err;
-    REQUIRE(crypto::rsaOaepSha256Encrypt(der, asBytes(secret), cipher, err));
+    REQUIRE(crypto::rsaOaepSha256Encrypt(der, crypto::asBytes(secret), cipher,
+                                         err));
 
     // Decrypt explicitly requiring SHA-256 for BOTH oaep_md and mgf1_md.
     EVP_PKEY_CTX *decCtx = EVP_PKEY_CTX_new(pkey, nullptr);

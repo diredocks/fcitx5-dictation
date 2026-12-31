@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "asr/asr_provider.h"
-#include "asr/opus_encoder.h"
 
 namespace fcitx::dictation::doubao {
 
@@ -29,11 +28,6 @@ inline constexpr std::string_view kDefaultWsEndpoint =
     "wss://frontier-audio-ime-ws.doubao.com/ocean/api/v1/ws";
 inline constexpr std::string_view kDefaultRegistrationUrl =
     "https://log.snssdk.com/service/2/device_register/";
-
-using fcitx::dictation::kOpusChannels;
-using fcitx::dictation::kOpusFrameSamples;
-using fcitx::dictation::kOpusSampleRate;
-inline constexpr int kOpusBitrate = 32000;
 
 struct DoubaoImeConfig {
     std::string wsEndpoint{kDefaultWsEndpoint};
@@ -60,15 +54,9 @@ struct DeviceIdentity {
     int64_t first_install_time = 0;
 };
 
-// Crypto, compression, identity & registration (identity.cpp)
-int64_t currentEpochMs();
-std::vector<uint8_t> gzipCompress(std::span<const uint8_t> input);
+// Crypto, identity & registration (identity.cpp)
 std::vector<uint8_t> encodeTtEncrypt(std::span<const uint8_t> gzipBytes,
                                      std::span<const uint8_t> salt = {});
-std::string base64Encode(std::span<const uint8_t> data);
-std::filesystem::path defaultIdentityPath();
-std::string generateUuidV4();
-std::string generateRandomHex(std::size_t numBytes);
 std::string generateGuestDeviceId();
 bool isValidDeviceId(std::string_view id) noexcept;
 std::string buildRegistrationPayloadJson(const DeviceIdentity &state,
@@ -79,11 +67,7 @@ bool registerDeviceHttp(const DeviceIdentity &state, const DoubaoImeConfig &cfg,
 bool ensureDeviceIdentity(const DoubaoImeConfig &cfg, std::stop_token st,
                           DeviceIdentity &out, std::string &error);
 
-// Protobuf wire codec, Opus encoder & transcript accumulator (codec.cpp)
-void appendVarint(std::vector<uint8_t> &out, uint64_t value);
-bool decodeVarint(std::span<const uint8_t> data, std::size_t &index,
-                  uint64_t &value);
-
+// Protobuf wire codec & transcript accumulator (codec.cpp)
 // mammon_internal.WebSocketRequest (fields 1..10)
 struct WsRequest {
     std::string token;
@@ -115,8 +99,6 @@ struct WsResponse {
 std::vector<uint8_t> serializeWsRequest(const WsRequest &req);
 bool parseWsResponse(std::span<const uint8_t> data, WsResponse &out,
                      std::string &error);
-
-using fcitx::dictation::OpusFrameEncoder;
 
 class TranscriptState {
 public:

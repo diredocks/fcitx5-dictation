@@ -10,8 +10,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "asr/crypto_utils.h"
 #include "asr/doubao/doubao_test_helpers.h"
 #include "asr/doubao/protocol.h"
+#include "asr/opus_encoder.h"
+#include "asr/protobuf_utils.h"
 
 using namespace fcitx::dictation;
 using namespace fcitx::dictation::doubao;
@@ -20,8 +23,7 @@ using namespace fcitx::dictation::test;
 TEST_CASE("gzipCompress and ttEncrypt round-trip payload cleanly",
           "[asr][doubao][codec]") {
     const std::string sample = R"({"hello":"doubao","num":42})";
-    const auto gz = gzipCompress(std::span<const uint8_t>(
-        reinterpret_cast<const uint8_t *>(sample.data()), sample.size()));
+    const auto gz = crypto::gzipCompress(crypto::asBytes(sample));
     REQUIRE(gz.size() > 10);
     CHECK(gz[0] == 0x1F);
     CHECK(gz[1] == 0x8B);
@@ -51,10 +53,10 @@ TEST_CASE("Doubao protobuf varint, request, and response codecs work",
                          1000000ULL, 9876543210ULL}) {
         CAPTURE(val);
         std::vector<uint8_t> buf;
-        appendVarint(buf, val);
+        pb::appendVarint(buf, val);
         std::size_t idx = 0;
         uint64_t decoded = 0;
-        REQUIRE(decodeVarint(buf, idx, decoded));
+        REQUIRE(pb::decodeVarint(buf, idx, decoded));
         CHECK(decoded == val);
         CHECK(idx == buf.size());
     }
@@ -63,7 +65,7 @@ TEST_CASE("Doubao protobuf varint, request, and response codecs work",
     std::vector<uint8_t> badVarint = {0x80, 0x80};
     std::size_t idx = 0;
     uint64_t decoded = 0;
-    CHECK_FALSE(decodeVarint(badVarint, idx, decoded));
+    CHECK_FALSE(pb::decodeVarint(badVarint, idx, decoded));
 
     WsRequest req;
     req.token = "tok-1";
@@ -112,9 +114,9 @@ TEST_CASE("Doubao protobuf varint, request, and response codecs work",
     const std::vector<uint8_t> respData = {0xDE, 0xAD, 0xBE, 0xEF};
     auto resWire = buildWsResponse("t-1", "OldEvent", kStatusOk, "OK", "{}", 3,
                                    "msg-1", "ASR", respData, "sess-9");
-    appendVarint(resWire, (11ULL << 3) | 1);
+    pb::appendVarint(resWire, (11ULL << 3) | 1);
     resWire.insert(resWire.end(), 8, 0xAA); // unknown fixed64
-    appendVarint(resWire, (12ULL << 3) | 5);
+    pb::appendVarint(resWire, (12ULL << 3) | 5);
     resWire.insert(resWire.end(), 4, 0xBB); // unknown fixed32
     auto repeatEvent = buildWsResponse("", "SessionFinished");
     resWire.insert(resWire.end(), repeatEvent.begin(), repeatEvent.end());

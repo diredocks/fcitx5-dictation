@@ -15,15 +15,6 @@ namespace fcitx::dictation::sogou {
 
 namespace {
 
-std::string toUpperAscii(std::string s) {
-    for (char &c : s) {
-        if (c >= 'a' && c <= 'z') {
-            c = static_cast<char>(c - ('a' - 'A'));
-        }
-    }
-    return s;
-}
-
 class SogouSession {
 public:
     SogouSession(const SogouImeConfig &cfg, const AsrSessionParams &params,
@@ -167,7 +158,7 @@ private:
                 return imei;
             }
         }
-        const std::string imei = toUpperAscii(crypto::generateUuidV4());
+        const std::string imei = crypto::toUpperAscii(crypto::generateUuidV4());
         std::string err;
         saveCachedJson(path, {{"imei", imei}}, err);
         return imei;

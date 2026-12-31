@@ -6,9 +6,8 @@ namespace fcitx::dictation {
 
 namespace {
 
-/// Step 1 placeholder inheriting StreamingAsrBase so microphone capture,
-/// ring-buffer draining, and Classic UI RMS metering work end-to-end.
-/// Full agy cli Connect streaming RPC protocol is Step 3.
+/// Placeholder provider inheriting StreamingAsrBase until the Antigravity CLI
+/// streaming RPC backend is implemented.
 class AgyCliProvider final : public StreamingAsrBase {
 public:
     using StreamingAsrBase::StreamingAsrBase;

@@ -217,6 +217,16 @@ std::string generateRandomLowerAscii(std::size_t length) {
     return out;
 }
 
+std::string toUpperAscii(std::string_view input) {
+    std::string out(input);
+    for (char &c : out) {
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - ('a' - 'A'));
+        }
+    }
+    return out;
+}
+
 std::string hexEncode(std::span<const uint8_t> data, bool uppercase) {
     const std::string_view digits =
         uppercase ? "0123456789ABCDEF" : "0123456789abcdef";

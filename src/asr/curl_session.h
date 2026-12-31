@@ -71,9 +71,6 @@ struct CurlStopContext {
 /// stopToken is requested or deadline expires.
 void applyCurlStopToken(CURL *curl, CurlStopContext &ctx);
 
-/// URL-encodes value using libcurl's curl_easy_escape with RAII cleanup.
-std::string curlUrlEncode(CURL *curl, std::string_view value);
-
 struct HttpPostResult {
     long statusCode = 0;
     std::string body;
@@ -113,14 +110,11 @@ public:
                     std::string &error);
     bool sendText(std::string_view payload, std::stop_token st,
                   std::string &error);
-    bool sendPing(std::stop_token st, std::string &error);
     RecvStatus recvNextFrame(FrameType &type, std::vector<uint8_t> &out,
                              std::stop_token st, std::string &error);
     RecvStatus recvFrameWithTimeout(FrameType &type, std::vector<uint8_t> &out,
                                     int timeoutMs, std::stop_token st,
                                     std::string &error);
-    RecvStatus recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
-                              std::string &error);
     void closeGracefully() noexcept;
 
 private:

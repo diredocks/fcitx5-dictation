@@ -9,6 +9,7 @@
 
 #include "asr/crypto_utils.h"
 #include "asr/curl_session.h"
+#include "asr/opus_encoder.h"
 #include "common/utf8_utils.h"
 
 namespace fcitx::dictation::doubao {
@@ -20,13 +21,12 @@ constexpr std::size_t kMaxFramesPerDrain = 50;
 constexpr std::size_t kMaxContextTextBytes = 512;
 
 std::string buildWsUrl(const DoubaoImeConfig &cfg, const DeviceIdentity &id) {
-    UniqueCurl esc = makeCurlEasy();
     std::string url = cfg.wsEndpoint;
     url += (url.find('?') == std::string::npos) ? '?' : '&';
     url += "aid=" + std::to_string(kAid);
-    url += "&device_id=" + curlUrlEncode(esc.get(), id.device_id);
+    url += "&device_id=" + crypto::urlEncodeRfc3986(id.device_id);
     if (!id.install_id.empty()) {
-        url += "&iid=" + curlUrlEncode(esc.get(), id.install_id);
+        url += "&iid=" + crypto::urlEncodeRfc3986(id.install_id);
     }
     return url;
 }
@@ -53,7 +53,7 @@ std::string buildContextBase64(const AsrSessionParams &params) {
     const std::string ctxJson =
         nlohmann::json{{"chat", nlohmann::json::array({{{"data", dataJson}}})}}
             .dump();
-    return base64Encode(crypto::asBytes(ctxJson));
+    return crypto::base64Encode(crypto::asBytes(ctxJson));
 }
 
 std::string buildStartSessionPayload(const DeviceIdentity &id,
@@ -303,7 +303,7 @@ private:
         }
 
         lastPingAt_ = Clock::now();
-        taskId_ = "ime_win_" + generateUuidV4();
+        taskId_ = "ime_win_" + crypto::generateUuidV4();
         return sendRequest("StartTask") &&
                sendRequest("StartSession",
                            buildStartSessionPayload(identity, params_));
@@ -458,7 +458,7 @@ private:
             }
             const std::string payload =
                 R"({"extra":{},"timestamp_ms":)" +
-                std::to_string(currentEpochMs()) + "}";
+                std::to_string(crypto::currentEpochMs()) + "}";
             if (!sendRequest("TaskRequest", payload, opus_, ++seq_)) {
                 return sent;
             }

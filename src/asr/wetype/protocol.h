@@ -83,7 +83,7 @@ bool parseHttpWsReply(std::span<const uint8_t> raw, Reply &out,
                       std::string &error);
 
 bool needsPoll(bool waitForFinal, int polls, bool recognized,
-               std::string_view polished) noexcept;
+               std::string_view polished, int maxPolishPolls = 8) noexcept;
 
 // Factory overload for tests (provider.cpp)
 std::unique_ptr<AsrProvider> createWeTypeProvider(ThreadReaper &reaper,

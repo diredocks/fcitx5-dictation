@@ -16,7 +16,9 @@
 #include <vector>
 #include <zlib.h>
 
+#include "asr/crypto_utils.h"
 #include "asr/doubao/protocol.h"
+#include "asr/protobuf_utils.h"
 #include "common/fd.h"
 
 namespace fcitx::dictation::test {
@@ -30,23 +32,12 @@ inline void checkOrThrow(bool cond, const char *msg) {
     }
 }
 
-inline std::array<uint8_t, 64> sha512(std::span<const uint8_t> data) {
-    std::array<uint8_t, 64> digest{};
-    unsigned int len = 0;
-    checkOrThrow(EVP_Digest(data.data(), data.size(), digest.data(), &len,
-                            EVP_sha512(), nullptr) == 1 &&
-                     len == 64,
-                 "EVP_sha512 failed");
-    return digest;
-}
-
 inline std::vector<uint8_t> gzipDecompress(std::span<const uint8_t> input) {
     z_stream zs{};
     checkOrThrow(inflateInit2(&zs, 15 + 16) == Z_OK, "inflateInit2 failed");
     auto guard = makeScopeExit([&zs]() { inflateEnd(&zs); });
 
-    zs.next_in =
-        const_cast<Bytef *>(reinterpret_cast<const Bytef *>(input.data()));
+    zs.next_in = const_cast<Bytef *>(input.data());
     zs.avail_in = static_cast<uInt>(input.size());
 
     std::vector<uint8_t> out;
@@ -81,11 +72,11 @@ inline std::vector<uint8_t> decodeTtEncrypt(std::span<const uint8_t> encrypted) 
 
     const auto salt = encrypted.subspan(6, 32);
     const auto cipher = encrypted.subspan(38);
-    const auto saltHash = sha512(salt);
+    const auto saltHash = crypto::sha512(salt);
     std::array<uint8_t, 128> mat{};
     std::copy(saltHash.begin(), saltHash.end(), mat.begin());
     std::copy(kConst.begin(), kConst.end(), mat.begin() + 64);
-    const auto derived = sha512(mat);
+    const auto derived = crypto::sha512(mat);
 
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
     checkOrThrow(ctx != nullptr, "EVP_CIPHER_CTX_new failed");
@@ -107,7 +98,7 @@ inline std::vector<uint8_t> decodeTtEncrypt(std::span<const uint8_t> encrypted) 
     checkOrThrow(plain.size() >= 64, "decrypted plaintext too short");
 
     std::vector<uint8_t> payload(plain.begin() + 64, plain.end());
-    const auto checkHash = sha512(payload);
+    const auto checkHash = crypto::sha512(payload);
     checkOrThrow(std::equal(checkHash.begin(), checkHash.end(), plain.begin()),
                  "ttEncrypt SHA-512 integrity check failed");
     return payload;
@@ -119,7 +110,7 @@ inline std::vector<uint8_t> buildWsResponse(
     std::string_view payload = {}, uint64_t seqId = 0,
     std::string_view messageId = {}, std::string_view namespaceName = {},
     std::span<const uint8_t> data = {}, std::string_view sessionId = {}) {
-    using doubao::appendVarint;
+    using pb::appendVarint;
     std::vector<uint8_t> out;
     auto pushBytes = [&out](uint32_t field, std::span<const uint8_t> b) {
         if (b.empty()) {
@@ -165,7 +156,7 @@ struct ParsedProtoField {
 
 inline std::map<uint32_t, ParsedProtoField>
 parseRawFields(std::span<const uint8_t> d) {
-    using doubao::decodeVarint;
+    using pb::decodeVarint;
     std::map<uint32_t, ParsedProtoField> fields;
     std::size_t idx = 0;
     while (idx < d.size()) {

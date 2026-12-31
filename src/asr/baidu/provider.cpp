@@ -40,15 +40,6 @@ uint32_t readLe32(const uint8_t *p) noexcept {
            (static_cast<uint32_t>(p[3]) << 24u);
 }
 
-std::string toUpperAscii(std::string s) {
-    for (char &c : s) {
-        if (c >= 'a' && c <= 'z') {
-            c = static_cast<char>(c - ('a' - 'A'));
-        }
-    }
-    return s;
-}
-
 struct UploadState {
     std::deque<uint8_t> queue;
     bool eof = false;
@@ -389,7 +380,7 @@ private:
         }
         const std::string cuid =
             crypto::generateUuidV4Compact(true) + "|" +
-            toUpperAscii(crypto::generateRandomLowerAscii(9));
+            crypto::toUpperAscii(crypto::generateRandomLowerAscii(9));
         std::string err;
         saveCachedJson(path, {{"cuid", cuid}}, err);
         return cuid;

@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <sys/stat.h>
 
+#include "asr/audio_utils.h"
 #include "asr/crypto_utils.h"
 #include "asr/curl_session.h"
 #include "common/file_utils.h"
@@ -82,12 +83,6 @@ bool loadIdentity(const std::filesystem::path &path, DeviceIdentity &out,
 
 } // namespace
 
-int64_t currentEpochMs() { return crypto::currentEpochMs(); }
-
-std::vector<uint8_t> gzipCompress(std::span<const uint8_t> input) {
-    return crypto::gzipCompress(input);
-}
-
 std::vector<uint8_t> encodeTtEncrypt(std::span<const uint8_t> gzipBytes,
                                      std::span<const uint8_t> salt) {
     std::array<uint8_t, 32> actualSalt{};
@@ -121,14 +116,6 @@ std::vector<uint8_t> encodeTtEncrypt(std::span<const uint8_t> gzipBytes,
     return out;
 }
 
-std::string base64Encode(std::span<const uint8_t> data) {
-    return crypto::base64Encode(data);
-}
-
-std::filesystem::path defaultIdentityPath() {
-    return xdgCacheDir() / "fcitx5-dictation/doubaoime/credentials.json";
-}
-
 std::string generateGuestDeviceId() {
     constexpr uint64_t kMin = 1000000000000000ULL;
     constexpr uint64_t kRange = 9000000000000000ULL;
@@ -148,12 +135,6 @@ bool isValidDeviceId(std::string_view id) noexcept {
         std::from_chars(id.data(), id.data() + id.size(), val);
     return ec == std::errc{} && ptr == id.data() + id.size() && val > 0;
 }
-
-std::string generateRandomHex(std::size_t numBytes) {
-    return crypto::generateRandomHex(numBytes, false);
-}
-
-std::string generateUuidV4() { return crypto::generateUuidV4(); }
 
 std::string buildRegistrationPayloadJson(const DeviceIdentity &state,
                                          std::string_view reqId,
@@ -185,13 +166,14 @@ std::string buildRegistrationPayloadJson(const DeviceIdentity &state,
 bool registerDeviceHttp(const DeviceIdentity &state, const DoubaoImeConfig &cfg,
                         std::stop_token st, std::string &outDeviceId,
                         std::string &outInstallId, std::string &error) {
-    const std::string reqId = generateUuidV4();
+    const std::string reqId = crypto::generateUuidV4();
     const std::string rawJson =
-        buildRegistrationPayloadJson(state, reqId, currentEpochMs());
+        buildRegistrationPayloadJson(state, reqId, crypto::currentEpochMs());
 
     std::vector<uint8_t> encrypted;
     try {
-        encrypted = encodeTtEncrypt(gzipCompress(crypto::asBytes(rawJson)));
+        encrypted =
+            encodeTtEncrypt(crypto::gzipCompress(crypto::asBytes(rawJson)));
     } catch (const std::exception &e) {
         error = std::string("ttEncrypt failed: ") + e.what();
         return false;
@@ -244,7 +226,9 @@ bool registerDeviceHttp(const DeviceIdentity &state, const DoubaoImeConfig &cfg,
 bool ensureDeviceIdentity(const DoubaoImeConfig &cfg, std::stop_token st,
                           DeviceIdentity &out, std::string &error) {
     const std::filesystem::path path =
-        cfg.identityPath.empty() ? defaultIdentityPath() : cfg.identityPath;
+        cfg.identityPath.empty()
+            ? defaultProviderIdentityPath("doubaoime", "credentials.json")
+            : cfg.identityPath;
     FileLock lock;
     if (!lock.acquire(path.string() + ".lock", std::chrono::seconds(10), st,
                       error)) {
@@ -256,10 +240,10 @@ bool ensureDeviceIdentity(const DoubaoImeConfig &cfg, std::stop_token st,
     if (std::filesystem::exists(path, ec) && !ec) {
         if (!loadIdentity(path, state, error)) return false;
     } else {
-        state.openudid = generateRandomHex(10);
-        state.clientudid = generateUuidV4();
-        state.cdid = generateUuidV4();
-        state.first_install_time = currentEpochMs();
+        state.openudid = crypto::generateRandomHex(10, false);
+        state.clientudid = crypto::generateUuidV4();
+        state.cdid = crypto::generateUuidV4();
+        state.first_install_time = crypto::currentEpochMs();
     }
 
     if (!state.device_id.empty()) {

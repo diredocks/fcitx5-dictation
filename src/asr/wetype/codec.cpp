@@ -461,8 +461,9 @@ bool parseHttpWsReply(std::span<const uint8_t> raw, Reply &out,
 }
 
 bool needsPoll(bool waitForFinal, int polls, bool recognized,
-               std::string_view polished) noexcept {
-    return !recognized || (waitForFinal && polls < 8 && polished.empty());
+               std::string_view polished, int maxPolishPolls) noexcept {
+    return !recognized ||
+           (waitForFinal && polls < maxPolishPolls && polished.empty());
 }
 
 } // namespace fcitx::dictation::wetype

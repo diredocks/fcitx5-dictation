@@ -17,6 +17,7 @@
 
 #include "asr/doubao/doubao_test_helpers.h"
 #include "asr/doubao/protocol.h"
+#include "asr/opus_encoder.h"
 #include "common/async_worker.h"
 #include "common/fd.h"
 #include "common/ring_buffer.h"

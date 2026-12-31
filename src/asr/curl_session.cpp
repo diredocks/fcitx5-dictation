@@ -55,14 +55,6 @@ std::size_t writeCallback(char *ptr, std::size_t size, std::size_t nmemb,
     return total;
 }
 
-struct CurlFreeDeleter {
-    void operator()(char *ptr) const noexcept {
-        if (ptr) {
-            curl_free(ptr);
-        }
-    }
-};
-
 } // namespace
 
 void ensureCurlGlobalInit() {
@@ -155,18 +147,6 @@ void applyCurlStopToken(CURL *curl, CurlStopContext &ctx) {
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlStopXferInfoCallback);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &ctx);
-}
-
-std::string curlUrlEncode(CURL *curl, std::string_view value) {
-    if (!curl || value.empty()) {
-        return {};
-    }
-    std::unique_ptr<char, CurlFreeDeleter> escaped(
-        curl_easy_escape(curl, value.data(), static_cast<int>(value.size())));
-    if (!escaped) {
-        return std::string(value);
-    }
-    return escaped.get();
 }
 
 bool CurlHttpClient::post(std::string_view url, std::span<const uint8_t> body,
@@ -348,10 +328,6 @@ bool CurlWebSocket::sendText(std::string_view payload, std::stop_token st,
         CURLWS_TEXT, std::move(st), error);
 }
 
-bool CurlWebSocket::sendPing(std::stop_token st, std::string &error) {
-    return sendFrame({}, CURLWS_PING, std::move(st), error);
-}
-
 CurlWebSocket::RecvStatus
 CurlWebSocket::recvNextFrame(FrameType &type, std::vector<uint8_t> &out,
                              std::stop_token st, std::string &error) {
@@ -464,18 +440,6 @@ CurlWebSocket::recvFrameWithTimeout(FrameType &type, std::vector<uint8_t> &out,
             return RecvStatus::Again;
         }
         waitSocket(POLLIN, static_cast<int>(std::clamp<int64_t>(left, 1, 50)));
-    }
-}
-
-CurlWebSocket::RecvStatus
-CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
-                              std::string &error) {
-    while (true) {
-        FrameType type = FrameType::Binary;
-        const auto s = recvNextFrame(type, out, st, error);
-        if (s != RecvStatus::Message || type == FrameType::Binary) {
-            return s;
-        }
     }
 }
 

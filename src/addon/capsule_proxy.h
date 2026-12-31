@@ -8,9 +8,9 @@
 namespace fcitx::dictation {
 
 /// Proxy for the out-of-process Qt6 + LayerShellQt capsule helper.
-/// Shares common/capsule_protocol.h with fcitx5-dictation-capsule. Step 1 keeps
-/// spawning unimplemented so DictationAddon gracefully falls back to Classic UI;
-/// Step 4 implements anonymous socketpair spawning and PR_SET_PDEATHSIG.
+/// Shares common/capsule_protocol.h with fcitx5-dictation-capsule.
+/// Helper spawning is not implemented yet, so DictationAddon falls back to
+/// Classic UI until socketpair launch is wired up.
 class CapsuleProxy {
 public:
     bool isAvailable() const noexcept;

@@ -135,9 +135,8 @@ public:
         const auto deadline =
             Clock::now() + std::chrono::milliseconds(cfg_.finishGraceMs);
         while (!st_.stop_requested() &&
-               (needsPoll(cfg_.waitForFinal, polls, recognized_, polished_) &&
-                (cfg_.waitForFinal ? (polls < cfg_.maxPolishPolls || !recognized_)
-                                   : !recognized_))) {
+               needsPoll(cfg_.waitForFinal, polls, recognized_, polished_,
+                         cfg_.maxPolishPolls)) {
             if (Clock::now() >= deadline) {
                 break;
             }

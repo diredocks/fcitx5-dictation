@@ -29,7 +29,7 @@ int parseSocketFdArg(std::span<char *> args) {
 } // namespace
 
 int main(int argc, char *argv[]) {
-    // Step 1 skeleton: full LayerShellQt wave capsule UI is Step 4.
+    // Minimal helper skeleton; LayerShellQt capsule UI is not implemented yet.
     const std::span<char *> args(argv, argc > 0 ? static_cast<std::size_t>(argc)
                                                 : 0);
     fcitx::dictation::UniqueFd socketFd(parseSocketFdArg(args));
