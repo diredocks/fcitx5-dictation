@@ -32,3 +32,5 @@ Configure in `fcitx5-configtool` -> Addons -> **Dictation**. Stored at `$XDG_CON
 ## Development
 
 See [docs/development.md](docs/development.md).
+
+For common issues, see [docs/troubleshooting.md](docs/troubleshooting.md).
