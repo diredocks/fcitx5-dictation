@@ -63,16 +63,19 @@ bool decodeVarint(std::span<const uint8_t> data, std::size_t &index,
 
 std::vector<uint8_t> serializeWsRequest(const WsRequest &req) {
     std::vector<uint8_t> out;
+    if (!req.token.empty()) appendStr(out, 1, req.token);
     if (!req.appkey.empty()) appendStr(out, 2, req.appkey);
     if (!req.namespace_name.empty()) appendStr(out, 3, req.namespace_name);
+    if (!req.version.empty()) appendStr(out, 4, req.version);
     if (!req.event.empty()) appendStr(out, 5, req.event);
     if (!req.payload.empty()) appendStr(out, 6, req.payload);
     if (!req.audio.empty()) appendBytes(out, 7, req.audio);
     if (!req.task_id.empty()) appendStr(out, 8, req.task_id);
     if (req.seq_id != 0) {
         appendVarint(out, (9ULL << 3) | 0);
-        appendVarint(out, static_cast<uint64_t>(req.seq_id));
+        appendVarint(out, req.seq_id);
     }
+    if (!req.session_id.empty()) appendStr(out, 10, req.session_id);
     return out;
 }
 
@@ -94,8 +97,8 @@ bool parseWsResponse(std::span<const uint8_t> data, WsResponse &out,
                 error = "Unexpected end of protobuf varint value";
                 return false;
             }
-            if (field == 5) out.status_code = static_cast<int64_t>(val);
-            if (field == 9) out.seq_id = static_cast<int64_t>(val);
+            if (field == 5) out.status_code = static_cast<int32_t>(val);
+            if (field == 9) out.seq_id = val;
         } else if (wire == 1 || wire == 5) {
             const std::size_t skip = (wire == 1) ? 8 : 4;
             if (data.size() - idx < skip) {
@@ -109,14 +112,18 @@ bool parseWsResponse(std::span<const uint8_t> data, WsResponse &out,
                 error = "Unexpected end of length-delimited field";
                 return false;
             }
-            const std::string_view sv(
-                reinterpret_cast<const char *>(data.data() + idx),
-                static_cast<std::size_t>(len));
-            idx += static_cast<std::size_t>(len);
+            const auto *ptr = data.data() + idx;
+            const std::size_t n = static_cast<std::size_t>(len);
+            const std::string_view sv(reinterpret_cast<const char *>(ptr), n);
+            idx += n;
             if (field == 1) out.task_id.assign(sv);
+            if (field == 2) out.message_id.assign(sv);
+            if (field == 3) out.namespace_name.assign(sv);
             if (field == 4) out.event.assign(sv);
             if (field == 6) out.status_text.assign(sv);
             if (field == 7) out.payload.assign(sv);
+            if (field == 8) out.data.assign(ptr, ptr + n);
+            if (field == 10) out.session_id.assign(sv);
         } else {
             error = "Unsupported protobuf wire type: " + std::to_string(wire);
             return false;
@@ -158,7 +165,7 @@ bool OpusFrameEncoder::init(std::string &error) {
     if (opus_encoder_ctl(encoder_, OPUS_SET_VBR(0)) != OPUS_OK ||
         opus_encoder_ctl(encoder_, OPUS_SET_BITRATE(kOpusBitrate)) != OPUS_OK ||
         opus_encoder_ctl(
-            encoder_, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS)) !=
+            encoder_, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_20_MS)) !=
             OPUS_OK) {
         error = "Opus encoder configuration failed";
         opus_encoder_destroy(encoder_);
@@ -168,15 +175,15 @@ bool OpusFrameEncoder::init(std::string &error) {
     return true;
 }
 
-bool OpusFrameEncoder::encode10ms(std::span<const int16_t> pcm,
-                                  std::vector<uint8_t> &out,
-                                  std::string &error) {
+bool OpusFrameEncoder::encodeFrame(std::span<const int16_t> pcm,
+                                   std::vector<uint8_t> &out,
+                                   std::string &error) {
     if (!encoder_) {
         error = "Opus encoder is not initialized";
         return false;
     }
     if (pcm.size() != kOpusFrameSamples) {
-        error = "Opus frame must contain exactly 160 samples (10 ms)";
+        error = "Opus frame must contain exactly 320 samples (20 ms)";
         return false;
     }
     out.resize(kMaxOpusPacketBytes);
@@ -193,7 +200,7 @@ bool OpusFrameEncoder::encode10ms(std::span<const int16_t> pcm,
 }
 
 std::optional<std::string>
-TranscriptState::applyPayload(std::string_view jsonPayload, int64_t seqId) {
+TranscriptState::applyPayload(std::string_view jsonPayload) {
     nlohmann::json body;
     try {
         body = nlohmann::json::parse(jsonPayload);
@@ -206,22 +213,17 @@ TranscriptState::applyPayload(std::string_view jsonPayload, int64_t seqId) {
         return std::nullopt;
     }
     const auto &first = (*resultsIt)[0];
+    isInterim_ = first.value("is_interim", true);
+    vadFinished_ = first.value("is_vad_finished", false);
+
     if (!first.contains("text") || !first["text"].is_string()) {
         return std::nullopt;
     }
     const std::string text = trim(first["text"].get<std::string>());
     if (text.empty()) return std::nullopt;
 
-    const bool vadDone = first.value("is_vad_finished", false);
-    if (vadDone && seqId > 0 && seqId == lastVadSeqId_) return std::nullopt;
-
-    const std::string total = committedText_ + text;
-    if (vadDone) {
-        committedText_ += text;
-        if (seqId > 0) lastVadSeqId_ = seqId;
-    }
-    if (total != latestText_) {
-        latestText_ = total;
+    if (text != latestText_) {
+        latestText_ = text;
         return latestText_;
     }
     return std::nullopt;

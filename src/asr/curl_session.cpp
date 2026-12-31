@@ -240,8 +240,9 @@ bool CurlWebSocket::waitSocket(short events, int timeoutMs) const {
     return ::poll(&pfd, 1, timeoutMs) > 0;
 }
 
-bool CurlWebSocket::sendBinary(std::span<const uint8_t> payload,
-                               std::stop_token st, std::string &error) {
+bool CurlWebSocket::sendFrame(std::span<const uint8_t> payload,
+                              unsigned int wsFlags, std::stop_token st,
+                              std::string &error) {
     if (!curl_) {
         error = "WebSocket is not connected";
         return false;
@@ -256,7 +257,7 @@ bool CurlWebSocket::sendBinary(std::span<const uint8_t> payload,
         std::size_t sent = 0;
         const CURLcode rc =
             curl_ws_send(curl_.get(), payload.data() + offset,
-                         payload.size() - offset, &sent, 0, CURLWS_BINARY);
+                         payload.size() - offset, &sent, 0, wsFlags);
         if (rc == CURLE_OK && sent > 0) {
             offset += sent;
             continue;
@@ -275,18 +276,32 @@ bool CurlWebSocket::sendBinary(std::span<const uint8_t> payload,
     return true;
 }
 
+bool CurlWebSocket::sendBinary(std::span<const uint8_t> payload,
+                               std::stop_token st, std::string &error) {
+    return sendFrame(payload, CURLWS_BINARY, st, error);
+}
+
+bool CurlWebSocket::sendText(std::string_view payload, std::stop_token st,
+                             std::string &error) {
+    return sendFrame(std::span<const uint8_t>(
+                         reinterpret_cast<const uint8_t *>(payload.data()),
+                         payload.size()),
+                     CURLWS_TEXT, st, error);
+}
+
 CurlWebSocket::RecvStatus
-CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
-                              std::string &error) {
+CurlWebSocket::recvNextFrame(FrameType &type, std::vector<uint8_t> &out,
+                             std::stop_token st, std::string &error) {
     out.clear();
     if (!curl_) {
         return RecvStatus::Closed;
     }
 
+    enum class RxKind { None, Binary, Text, Skip };
+
     std::array<uint8_t, 8192> chunk{};
     std::vector<uint8_t> message;
-    bool inMessage = false;
-    bool isBinary = false;
+    RxKind rxKind = RxKind::None;
     Clock::time_point messageDeadline = Clock::time_point::max();
 
     while (true) {
@@ -295,7 +310,7 @@ CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
         const CURLcode rc = curl_ws_recv(curl_.get(), chunk.data(),
                                          chunk.size(), &received, &meta);
         if (rc == CURLE_AGAIN) {
-            if (inMessage) {
+            if (rxKind != RxKind::None) {
                 if (st.stop_requested()) {
                     return RecvStatus::Closed;
                 }
@@ -329,13 +344,19 @@ CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
             continue;
         }
 
-        if (!inMessage) {
-            isBinary = (meta->flags & CURLWS_BINARY) != 0;
-            inMessage = true;
+        if (rxKind == RxKind::None) {
+            if (meta->flags & CURLWS_BINARY) {
+                rxKind = RxKind::Binary;
+            } else if (meta->flags & CURLWS_TEXT) {
+                rxKind = RxKind::Text;
+            } else {
+                rxKind = RxKind::Skip;
+            }
             messageDeadline = Clock::now() + std::chrono::seconds(5);
             message.clear();
         }
-        if (isBinary && received > 0) {
+        if ((rxKind == RxKind::Binary || rxKind == RxKind::Text) &&
+            received > 0) {
             if (message.size() + received > kMaxWsMessageBytes) {
                 error = "WebSocket message exceeds 4 MB";
                 return RecvStatus::Error;
@@ -344,13 +365,26 @@ CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
                            chunk.data() + received);
         }
         if (meta->bytesleft == 0 && !(meta->flags & CURLWS_CONT)) {
-            if (isBinary) {
+            if (rxKind == RxKind::Binary || rxKind == RxKind::Text) {
+                type = (rxKind == RxKind::Binary) ? FrameType::Binary
+                                                  : FrameType::Text;
                 out = std::move(message);
                 return RecvStatus::Message;
             }
-            inMessage = false;
-            isBinary = false;
+            rxKind = RxKind::None;
             message.clear();
+        }
+    }
+}
+
+CurlWebSocket::RecvStatus
+CurlWebSocket::recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
+                              std::string &error) {
+    while (true) {
+        FrameType type = FrameType::Binary;
+        const auto s = recvNextFrame(type, out, st, error);
+        if (s != RecvStatus::Message || type == FrameType::Binary) {
+            return s;
         }
     }
 }

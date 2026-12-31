@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -34,13 +35,16 @@ TEST_CASE("DoubaoImeProvider streams WebSocket audio and merges transcript",
 
     LoopbackListener server;
     std::vector<std::string> events;
+    std::vector<std::string> textFrames;
     int taskRequestCount = 0;
     int taskRequestsBeforeSessionStarted = 0;
     bool sentSessionStarted = false;
     std::string observedTarget;
+    std::string observedTaskId;
+    nlohmann::json observedStartSession;
     std::map<std::string, std::string> observedHeaders;
     bool startTaskHadAppkey = false;
-    bool taskRequestOmittedAppkey = true;
+    bool allTaskRequestsHadAppkey = true;
     std::string serverErr;
 
     std::jthread wsThread([&]() {
@@ -55,7 +59,7 @@ TEST_CASE("DoubaoImeProvider streams WebSocket audio and merges transcript",
             observedHeaders = req.headers;
 
             std::string taskId;
-            bool sentPing = false;
+            bool sentTextPing = false;
             while (true) {
                 uint8_t opcode = 0;
                 std::vector<uint8_t> payload;
@@ -65,6 +69,17 @@ TEST_CASE("DoubaoImeProvider streams WebSocket audio and merges transcript",
                 if (opcode == 0x8) {
                     break;
                 }
+                if (opcode == 0x1) {
+                    textFrames.emplace_back(payload.begin(), payload.end());
+                    if (textFrames.back() == "pong" && !sentSessionStarted) {
+                        sentSessionStarted = true;
+                        sendWsBinaryFrame(
+                            client.get(),
+                            buildWsResponse(taskId, "SessionStarted",
+                                            kStatusOk, "OK"));
+                    }
+                    continue;
+                }
                 if (opcode != 0x2) {
                     continue;
                 }
@@ -73,51 +88,54 @@ TEST_CASE("DoubaoImeProvider streams WebSocket audio and merges transcript",
                 events.push_back(ev);
                 if (taskId.empty()) {
                     taskId = fieldAsStr(fields, 8);
+                    observedTaskId = taskId;
                 }
                 if (ev == "StartTask") {
                     startTaskHadAppkey = (fieldAsStr(fields, 2) == kAppKey);
-                    sendWsBinaryFrame(client.get(),
-                                      buildWsResponse(taskId, "TaskStarted"));
-                } else if (ev == "StartSession" && !sentPing) {
-                    sentPing = true;
-                    sendWsBinaryFrame(client.get(),
-                                      buildWsResponse(taskId, "Ping"));
-                } else if (ev == "Pong" && !sentSessionStarted) {
-                    sentSessionStarted = true;
                     sendWsBinaryFrame(
                         client.get(),
-                        buildWsResponse(taskId, "SessionStarted"));
+                        buildWsResponse(taskId, "TaskStarted", kStatusOk, "OK"));
+                } else if (ev == "StartSession" && !sentTextPing) {
+                    observedStartSession =
+                        nlohmann::json::parse(fieldAsStr(fields, 6));
+                    sentTextPing = true;
+                    sendWsTextFrame(client.get(), "ping");
                 } else if (ev == "TaskRequest") {
                     if (!sentSessionStarted) {
                         ++taskRequestsBeforeSessionStarted;
                     }
                     ++taskRequestCount;
-                    if (!fieldAsStr(fields, 2).empty()) {
-                        taskRequestOmittedAppkey = false;
+                    if (fieldAsStr(fields, 2) != kAppKey) {
+                        allTaskRequestsHadAppkey = false;
                     }
                     if (taskRequestCount == 1) {
                         sendWsBinaryFrame(
                             client.get(),
                             buildWsResponse(
-                                taskId, "TaskResponse", 0, "",
-                                R"({"results":[{"text":"你好","is_vad_finished":false}]})",
-                                1));
+                                taskId, "", kStatusOk, "OK",
+                                R"({"results":[{"text":"你好","is_interim":true,"is_vad_finished":false}]})"));
                     } else if (taskRequestCount == 2) {
                         sendWsBinaryFrame(
                             client.get(),
                             buildWsResponse(
-                                taskId, "TaskResponse", 0, "",
-                                R"({"results":[{"text":"你好，","is_vad_finished":true}]})",
-                                2));
+                                taskId, "", kStatusOk, "OK",
+                                R"({"results":[{"text":"你好，","is_interim":true,"is_vad_finished":false}]})"));
                     }
                 } else if (ev == "FinishSession") {
                     sendWsBinaryFrame(
                         client.get(),
                         buildWsResponse(
-                            taskId, "SessionFinished", 0, "",
-                            R"({"results":[{"text":"世界。","is_vad_finished":true}]})",
-                            3));
+                            taskId, "", kStatusOk, "OK",
+                            R"({"results":[{"text":"你好，世界。","is_interim":false,"is_vad_finished":true}]})"));
+                    sendWsBinaryFrame(
+                        client.get(),
+                        buildWsResponse(taskId, "SessionFinished", kStatusOk,
+                                        "OK"));
                 } else if (ev == "FinishTask") {
+                    sendWsBinaryFrame(
+                        client.get(),
+                        buildWsResponse(taskId, "TaskFinished", kStatusOk,
+                                        "OK"));
                     break;
                 }
             }
@@ -133,11 +151,12 @@ TEST_CASE("DoubaoImeProvider streams WebSocket audio and merges transcript",
     cfg.identityPath = credPath;
     cfg.noProxy = "127.0.0.1,localhost";
     cfg.finishGraceMs = 3000;
+    cfg.finishTaskTimeoutMs = 1000;
 
     auto provider = createDoubaoImeProvider(reaper, cfg);
     auto audioBuf = std::make_shared<PcmRingBuffer>();
 
-    // Pre-buffer 2 full 10ms frames + 30 trailing samples before connecting.
+    // Pre-buffer 2 full 20ms frames + 30 trailing samples before connecting.
     std::vector<int16_t> preAudio(2 * kOpusFrameSamples + 30, 500);
     audioBuf->write(preAudio);
     audioBuf->markEof();
@@ -147,6 +166,9 @@ TEST_CASE("DoubaoImeProvider streams WebSocket audio and merges transcript",
     std::atomic<bool> done{false};
     AsrSessionParams params;
     params.session_id = 99;
+    params.has_surrounding_text = true;
+    params.surrounding_text = "测试上下文";
+    params.surrounding_cursor = 6;
     provider->start(params, audioBuf, [&](AsrEvent ev) {
         std::scoped_lock lock(evMu);
         if (ev.kind == AsrEventKind::Final || ev.kind == AsrEventKind::Error) {
@@ -164,23 +186,35 @@ TEST_CASE("DoubaoImeProvider streams WebSocket audio and merges transcript",
     wsThread.join();
 
     REQUIRE(serverErr.empty());
-    CHECK(observedTarget.find("device_id=dev-loopback-1") != std::string::npos);
-    CHECK(observedTarget.find("aid=401734") != std::string::npos);
-    CHECK(observedTarget.find("iid=iid-loopback-1") != std::string::npos);
+    CHECK(observedTarget.find("aid=685343") != std::string::npos);
+    CHECK(observedTarget.find("device_id=7391846205183947") !=
+          std::string::npos);
+    CHECK(observedTarget.find("iid=7391846205183948") != std::string::npos);
     CHECK(observedHeaders["proto-version"] == "v2");
     CHECK(observedHeaders["sdk-version"] == "2");
+    CHECK(observedHeaders["x-tt-e-k"] == "7391846205183947+W");
+    CHECK(observedHeaders["x-tt-e-b"] == "1");
     CHECK(observedHeaders["x-custom-keepalive"] == "true");
+    CHECK(observedTaskId.rfind("ime_win_", 0) == 0);
+    CHECK(observedStartSession.value("enable_punctuation", false));
+    CHECK_FALSE(observedStartSession.value("enable_speech_rejection", true));
+    CHECK(observedStartSession["audio_info"].value("format", "") ==
+          "speech_opus");
+    CHECK(observedStartSession["extra"].value("app_name", "") == "oime_windows");
+    CHECK(observedStartSession["extra"].value("did", "") == "7391846205183947");
+    CHECK(observedStartSession["extra"].contains("context"));
     CHECK(startTaskHadAppkey);
-    CHECK(taskRequestOmittedAppkey);
+    CHECK(allTaskRequestsHadAppkey);
     CHECK(taskRequestsBeforeSessionStarted == 0);
     CHECK(taskRequestCount == 3);
+    CHECK(std::find(textFrames.begin(), textFrames.end(), "pong") !=
+          textFrames.end());
 
     auto hasEvent = [&events](const std::string &name) {
         return std::find(events.begin(), events.end(), name) != events.end();
     };
     CHECK(hasEvent("StartTask"));
     CHECK(hasEvent("StartSession"));
-    CHECK(hasEvent("Pong"));
     CHECK(hasEvent("FinishSession"));
     CHECK(hasEvent("FinishTask"));
 
@@ -462,10 +496,14 @@ TEST_CASE("DoubaoImeProvider flushes audio on session-ready timeout fallback",
                     sendWsBinaryFrame(
                         client.get(),
                         buildWsResponse(
-                            taskId, "SessionFinished", 0, "",
-                            R"({"results":[{"text":"兜底成功。","is_vad_finished":true}]})",
+                            taskId, "SessionFinished", kStatusOk, "OK",
+                            R"({"results":[{"text":"兜底成功。","is_interim":false,"is_vad_finished":true}]})",
                             1));
                 } else if (ev == "FinishTask") {
+                    sendWsBinaryFrame(
+                        client.get(),
+                        buildWsResponse(taskId, "TaskFinished", kStatusOk,
+                                        "OK"));
                     break;
                 }
             }

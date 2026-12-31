@@ -211,9 +211,10 @@ inline bool sendHttpResponse(int fd, int statusCode,
     return sendAll(fd, resp.data(), resp.size());
 }
 
-inline bool sendWsBinaryFrame(int fd, std::span<const uint8_t> payload) {
+inline bool sendWsFrame(int fd, uint8_t opcode,
+                        std::span<const uint8_t> payload) {
     std::vector<uint8_t> frame;
-    frame.push_back(0x82); // FIN + binary
+    frame.push_back(static_cast<uint8_t>(0x80 | (opcode & 0x0F)));
     if (payload.size() < 126) {
         frame.push_back(static_cast<uint8_t>(payload.size()));
     } else if (payload.size() < 65536) {
@@ -225,6 +226,17 @@ inline bool sendWsBinaryFrame(int fd, std::span<const uint8_t> payload) {
     }
     frame.insert(frame.end(), payload.begin(), payload.end());
     return sendAll(fd, frame.data(), frame.size());
+}
+
+inline bool sendWsBinaryFrame(int fd, std::span<const uint8_t> payload) {
+    return sendWsFrame(fd, 0x2, payload);
+}
+
+inline bool sendWsTextFrame(int fd, std::string_view text) {
+    return sendWsFrame(
+        fd, 0x1,
+        std::span<const uint8_t>(
+            reinterpret_cast<const uint8_t *>(text.data()), text.size()));
 }
 
 inline bool recvWsFrame(int fd, uint8_t &opcode,

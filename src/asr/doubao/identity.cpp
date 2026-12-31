@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -181,8 +184,53 @@ std::vector<uint8_t> encodeTtEncrypt(std::span<const uint8_t> gzipBytes,
     return out;
 }
 
+std::string base64Encode(std::span<const uint8_t> data) {
+    if (data.empty()) {
+        return {};
+    }
+    std::string out(((data.size() + 2) / 3) * 4, '\0');
+    const int n = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(out.data()),
+                                  data.data(), static_cast<int>(data.size()));
+    if (n < 0) {
+        throw std::runtime_error("EVP_EncodeBlock failed");
+    }
+    out.resize(static_cast<std::size_t>(n));
+    return out;
+}
+
 std::filesystem::path defaultIdentityPath() {
     return xdgCacheDir() / "fcitx5-dictation/doubaoime/credentials.json";
+}
+
+std::string generateGuestDeviceId() {
+    constexpr uint64_t kMin = 1000000000000000ULL;
+    constexpr uint64_t kRange = 9000000000000000ULL;
+    uint64_t raw = 0;
+    if (RAND_bytes(reinterpret_cast<unsigned char *>(&raw), sizeof(raw)) != 1) {
+        throw std::runtime_error("OpenSSL RAND_bytes failed");
+    }
+    const uint64_t did = kMin + (raw % kRange);
+    return std::to_string(did);
+}
+
+bool isValidDeviceId(std::string_view id) noexcept {
+    if (id.empty() || id == "0") {
+        return false;
+    }
+    uint64_t val = 0;
+    constexpr uint64_t kMaxInt64 =
+        static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+    for (char ch : id) {
+        if (!std::isdigit(static_cast<unsigned char>(ch))) {
+            return false;
+        }
+        const uint64_t digit = static_cast<uint64_t>(ch - '0');
+        if (val > (kMaxInt64 - digit) / 10) {
+            return false;
+        }
+        val = val * 10 + digit;
+    }
+    return val > 0;
 }
 
 std::string generateRandomHex(std::size_t numBytes) {
@@ -224,42 +272,21 @@ std::string buildRegistrationPayloadJson(const DeviceIdentity &state,
         {"_gen_time", timestampMs},
         {"header",
          {{"aid", kAid},
-          {"app_name", "oime"},
+          {"app_name", std::string(kAppName)},
           {"channel", "official"},
-          {"package", "com.bytedance.android.doubaoime"},
-          {"app_version", "1.5.1"},
-          {"app_version_minor", "6"},
-          {"version_code", 100501006},
-          {"update_version_code", 100501006},
-          {"manifest_version_code", 100501006},
-          {"not_request_sender", 1},
-          {"release_build", ""},
-          {"custom", nlohmann::json::object()},
-          {"device_platform", "android"},
-          {"os", "Android"},
-          {"os_version", "14"},
-          {"os_api", 34},
-          {"device_model", "Generic"},
-          {"device_brand", "generic"},
-          {"device_manufacturer", "generic"},
-          {"cpu_abi", "arm64-v8a"},
+          {"app_version", std::string(kAppVersion)},
+          {"device_platform", std::string(kDevicePlatform)},
+          {"os", "Windows"},
+          {"os_version", "10.0.22631"},
           {"language", "zh"},
           {"timezone", 8},
           {"tz_name", "Asia/Shanghai"},
           {"tz_offset", 28800},
-          {"access", "wifi"},
           {"openudid", state.openudid},
           {"clientudid", state.clientudid},
           {"cdid", state.cdid},
-          {"git_hash", "b416399"},
-          {"sdk_version_code", 4030263},
-          {"sdk_target_version", 30},
-          {"sdk_version", "4.3.2-rc.13"},
-          {"sdk_flavor", "cnInner"},
-          {"guest_mode", 0},
           {"req_id", std::string(reqId)},
-          {"apk_first_install_time", state.first_install_time},
-          {"is_system_app", 0}}},
+          {"apk_first_install_time", state.first_install_time}}},
     }
         .dump();
 }
@@ -345,11 +372,13 @@ bool ensureDeviceIdentity(const DoubaoImeConfig &cfg, std::stop_token st,
         state.first_install_time = currentEpochMs();
     }
 
-    if (!state.device_id.empty() || !state.install_id.empty()) {
-        if (!validNonZero(state.device_id) || !validNonZero(state.install_id) ||
-            state.cdid.empty() || state.openudid.empty() ||
-            state.clientudid.empty()) {
-            error = "Identity cache contains an incomplete or zero identity";
+    if (!state.device_id.empty()) {
+        if (!isValidDeviceId(state.device_id)) {
+            error = "Identity cache contains an invalid device_id";
+            return false;
+        }
+        if (cfg.enableDeviceRegistration && !validNonZero(state.install_id)) {
+            error = "Identity cache contains an incomplete or zero install_id";
             return false;
         }
         ::chmod(path.c_str(), 0600);
@@ -361,6 +390,12 @@ bool ensureDeviceIdentity(const DoubaoImeConfig &cfg, std::stop_token st,
         state.clientudid.empty() || state.first_install_time <= 0) {
         error = "Identity cache contains an incomplete installation";
         return false;
+    }
+    if (!cfg.enableDeviceRegistration) {
+        state.device_id = generateGuestDeviceId();
+        if (!saveIdentity(path, state, error)) return false;
+        out = std::move(state);
+        return true;
     }
     if (!saveIdentity(path, state, error)) return false;
     if (!registerDeviceHttp(state, cfg, st, state.device_id, state.install_id,

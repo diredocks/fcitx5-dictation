@@ -113,35 +113,47 @@ inline std::vector<uint8_t> decodeTtEncrypt(std::span<const uint8_t> encrypted) 
     return payload;
 }
 
-inline std::vector<uint8_t> buildWsResponse(std::string_view taskId,
-                                            std::string_view event,
-                                            int64_t statusCode = 0,
-                                            std::string_view statusText = {},
-                                            std::string_view payload = {},
-                                            int64_t seqId = 0) {
+inline std::vector<uint8_t> buildWsResponse(
+    std::string_view taskId, std::string_view event,
+    int32_t statusCode = doubao::kStatusOk, std::string_view statusText = {},
+    std::string_view payload = {}, uint64_t seqId = 0,
+    std::string_view messageId = {}, std::string_view namespaceName = {},
+    std::span<const uint8_t> data = {}, std::string_view sessionId = {}) {
     using doubao::appendVarint;
     std::vector<uint8_t> out;
-    auto pushStr = [&out](uint32_t field, std::string_view sv) {
-        if (sv.empty()) {
+    auto pushBytes = [&out](uint32_t field, std::span<const uint8_t> b) {
+        if (b.empty()) {
             return;
         }
         appendVarint(out, (static_cast<uint64_t>(field) << 3) | 2);
-        appendVarint(out, sv.size());
-        out.insert(out.end(), sv.begin(), sv.end());
+        appendVarint(out, b.size());
+        out.insert(out.end(), b.begin(), b.end());
     };
-    auto pushInt = [&out](uint32_t field, int64_t v) {
+    auto pushStr = [&pushBytes](uint32_t field, std::string_view sv) {
+        if (sv.empty()) {
+            return;
+        }
+        pushBytes(field,
+                  std::span<const uint8_t>(
+                      reinterpret_cast<const uint8_t *>(sv.data()), sv.size()));
+    };
+    auto pushInt = [&out](uint32_t field, uint64_t v) {
         if (v == 0) {
             return;
         }
         appendVarint(out, (static_cast<uint64_t>(field) << 3) | 0);
-        appendVarint(out, static_cast<uint64_t>(v));
+        appendVarint(out, v);
     };
     pushStr(1, taskId);
+    pushStr(2, messageId);
+    pushStr(3, namespaceName);
     pushStr(4, event);
-    pushInt(5, statusCode);
+    pushInt(5, static_cast<uint64_t>(static_cast<uint32_t>(statusCode)));
     pushStr(6, statusText);
     pushStr(7, payload);
+    pushBytes(8, data);
     pushInt(9, seqId);
+    pushStr(10, sessionId);
     return out;
 }
 
@@ -194,8 +206,8 @@ inline void writeCachedIdentity(const std::filesystem::path &path) {
     std::filesystem::create_directories(path.parent_path());
     std::ofstream out(path);
     nlohmann::json j = {
-        {"device_id", "dev-loopback-1"},
-        {"install_id", "iid-loopback-1"},
+        {"device_id", "7391846205183947"},
+        {"install_id", "7391846205183948"},
         {"cdid", "cdid-1"},
         {"openudid", "0123456789abcdef0123"},
         {"clientudid", "client-1"},

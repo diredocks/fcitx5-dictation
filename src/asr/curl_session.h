@@ -79,6 +79,7 @@ bool curlHttpPost(std::string_view url, std::span<const uint8_t> body,
 /// Single-threaded non-blocking WebSocket client over libcurl CONNECT_ONLY=2.
 class CurlWebSocket {
 public:
+    enum class FrameType { Binary, Text };
     enum class RecvStatus { Message, Again, Closed, Error };
 
     bool connect(const std::string &url, const CurlHeaderList &headers,
@@ -87,11 +88,18 @@ public:
     bool waitSocket(short events, int timeoutMs) const;
     bool sendBinary(std::span<const uint8_t> payload, std::stop_token st,
                     std::string &error);
+    bool sendText(std::string_view payload, std::stop_token st,
+                  std::string &error);
+    RecvStatus recvNextFrame(FrameType &type, std::vector<uint8_t> &out,
+                             std::stop_token st, std::string &error);
     RecvStatus recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
                               std::string &error);
     void closeGracefully() noexcept;
 
 private:
+    bool sendFrame(std::span<const uint8_t> payload, unsigned int wsFlags,
+                   std::stop_token st, std::string &error);
+
     UniqueCurl curl_;
     curl_socket_t sockfd_ = CURL_SOCKET_BAD;
 };

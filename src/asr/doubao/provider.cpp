@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "asr/curl_session.h"
+#include "common/utf8_utils.h"
 
 namespace fcitx::dictation::doubao {
 
@@ -15,44 +16,91 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 constexpr std::size_t kMaxFramesPerDrain = 50;
+constexpr std::size_t kMaxContextTextBytes = 512;
 
 std::string buildWsUrl(const DoubaoImeConfig &cfg, const DeviceIdentity &id) {
     UniqueCurl esc = makeCurlEasy();
     std::string url = cfg.wsEndpoint;
     url += (url.find('?') == std::string::npos) ? '?' : '&';
-    url += "device_id=" + curlUrlEncode(esc.get(), id.device_id);
-    url += "&aid=" + std::to_string(kAid);
+    url += "aid=" + std::to_string(kAid);
+    url += "&device_id=" + curlUrlEncode(esc.get(), id.device_id);
     if (!id.install_id.empty()) {
         url += "&iid=" + curlUrlEncode(esc.get(), id.install_id);
     }
     return url;
 }
 
-std::string buildStartSessionPayload(const DeviceIdentity &id) {
+std::string buildContextBase64(const AsrSessionParams &params) {
+    if (!params.has_surrounding_text || params.surrounding_text.empty()) {
+        return {};
+    }
+    std::string clean = sanitizeUtf8(params.surrounding_text);
+    if (clean.empty()) {
+        return {};
+    }
+    const std::size_t cut = clampUtf8Boundary(clean, kMaxContextTextBytes);
+    clean.resize(cut);
+    if (clean.empty()) {
+        return {};
+    }
+    std::size_t cursorPos = params.surrounding_cursor;
+    if (cursorPos > clean.size()) {
+        cursorPos = clean.size();
+    }
+    const std::string dataJson =
+        nlohmann::json{{"text", clean}, {"cursor_position", cursorPos}}.dump();
+    const std::string ctxJson =
+        nlohmann::json{{"chat", nlohmann::json::array({{{"data", dataJson}}})}}
+            .dump();
+    return base64Encode(std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t *>(ctxJson.data()), ctxJson.size()));
+}
+
+std::string buildStartSessionPayload(const DeviceIdentity &id,
+                                     const AsrSessionParams &params) {
+    nlohmann::json extra = {
+        {"app_name", std::string(kAppName)},
+        {"app_version", std::string(kAppVersion)},
+        {"device_platform", std::string(kDevicePlatform)},
+        {"did", id.device_id},
+        {"input_mode", "realtime"},
+        {"enable_asr_twopass", true},
+        {"enable_asr_threepass", true},
+        {"use_twopass_retry", true},
+        {"enable_asr_format", true},
+        {"enable_asr_streaming", true},
+        {"enable_text_filter", true},
+        {"enable_print_chinese", false},
+        {"disable_user_words", false},
+        {"join_user_experience_improve_program", false},
+        {"remove_space_between_han_num", true},
+        {"remove_space_between_han_eng", false},
+    };
+    const std::string contextB64 = buildContextBase64(params);
+    if (!contextB64.empty()) {
+        extra["context"] = contextB64;
+    }
+
     return nlohmann::json{
         {"audio_info",
-         {{"sample_rate", kOpusSampleRate},
-          {"channel", kOpusChannels},
+         {{"channel", kOpusChannels},
+          {"sample_rate", kOpusSampleRate},
           {"format", "speech_opus"}}},
-        {"extra",
-         {{"enable_punctuation", true},
-          {"enable_asr_twopass", true},
-          {"enable_asr_threepass", true},
-          {"end_smooth_window_ms", 800},
-          {"did", id.device_id},
-          {"app_name", "oime"},
-          {"app_version", "1.5.1"}}},
+        {"enable_punctuation", true},
+        {"enable_speech_rejection", false},
+        {"extra", std::move(extra)},
     }
         .dump();
 }
 
 class DoubaoSession {
 public:
-    DoubaoSession(const DoubaoImeConfig &cfg, uint64_t sessionId,
+    DoubaoSession(const DoubaoImeConfig &cfg, const AsrSessionParams &params,
                   PcmRingBuffer &audioBuffer, const AsrEventCallback &callback,
                   std::stop_token st)
         : cfg_(cfg),
-          sessionId_(sessionId),
+          params_(params),
+          sessionId_(params.session_id),
           audioBuffer_(audioBuffer),
           callback_(callback),
           st_(st) {}
@@ -64,23 +112,66 @@ public:
 
     void run() {
         if (!connectAndStart()) return;
-        waitUntil([this] { return sessionReady_; }, cfg_.sessionReadyTimeoutMs);
-        if (!checkHealthy()) return;
+        state_ = State::Starting;
+        phaseDeadline_ =
+            Clock::now() + std::chrono::milliseconds(cfg_.sessionReadyTimeoutMs);
 
-        emit(AsrEventKind::Ready);
-        if (!streamAudio()) return;
+        while (!isTerminal()) {
+            if (st_.stop_requested()) {
+                state_ = State::Cancelled;
+                break;
+            }
+            switch (state_) {
+            case State::Starting:
+                stepStarting();
+                break;
+            case State::Streaming:
+                stepStreaming();
+                break;
+            case State::FinishingSession:
+                stepFinishingSession();
+                break;
+            case State::FinishingTask:
+                stepFinishingTask();
+                break;
+            case State::Completed:
+            case State::Failed:
+            case State::Cancelled:
+                break;
+            }
+        }
 
-        if (!finalReceived_ && !sendRequest("FinishSession")) return;
-        waitUntil([this] { return finalReceived_; }, cfg_.finishGraceMs);
-        if (!checkHealthy()) return;
-
-        emit(AsrEventKind::Final, transcript_.latestText());
+        if (state_ == State::Completed) {
+            emit(AsrEventKind::Final, transcript_.latestText());
+        }
     }
 
 private:
-    bool active() const noexcept {
-        return !st_.stop_requested() && !failed_ && !aborted_ && !wsClosed_ &&
-               !finalReceived_;
+    enum class State {
+        Starting,         // StartTask + StartSession sent; awaiting SessionStarted
+        Streaming,        // Ready emitted; reading PCM and sending TaskRequest
+        FinishingSession, // Audio EOF; FinishSession sent; awaiting SessionFinished
+        FinishingTask,    // SessionFinished seen & FinishTask sent; awaiting TaskFinished
+        Completed,        // Terminal success; emit Final after loop exits
+        Failed,           // Terminal error; Error already emitted
+        Cancelled,        // Terminal silent exit (stop_token or buffer abort)
+    };
+
+    bool isTerminal() const noexcept {
+        return state_ == State::Completed || state_ == State::Failed ||
+               state_ == State::Cancelled;
+    }
+
+    static int64_t msUntil(Clock::time_point deadline) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   deadline - Clock::now())
+            .count();
+    }
+
+    void waitForReadable(int timeoutMs) const {
+        if (timeoutMs > 0) {
+            ws_.waitSocket(POLLIN, timeoutMs);
+        }
     }
 
     void emit(AsrEventKind kind, std::string text = {}) {
@@ -88,18 +179,99 @@ private:
     }
 
     void fail(std::string message) {
-        failed_ = true;
-        if (!st_.stop_requested()) emit(AsrEventKind::Error, std::move(message));
+        if (isTerminal()) return;
+        if (st_.stop_requested()) {
+            state_ = State::Cancelled;
+            return;
+        }
+        state_ = State::Failed;
+        emit(AsrEventKind::Error, std::move(message));
     }
 
-    bool checkHealthy() {
-        if (st_.stop_requested() || failed_ || aborted_) return false;
-        if (wsClosed_ && !finalReceived_) {
-            emit(AsrEventKind::Error,
-                 "Doubao IME connection closed unexpectedly");
-            return false;
+    void enterStreaming() {
+        if (state_ != State::Starting) return;
+        state_ = State::Streaming;
+        emit(AsrEventKind::Ready);
+    }
+
+    void enterFinishingSession() {
+        if (state_ != State::Streaming) return;
+        if (!sendRequest("FinishSession")) return;
+        state_ = State::FinishingSession;
+        phaseDeadline_ =
+            Clock::now() + std::chrono::milliseconds(cfg_.finishGraceMs);
+    }
+
+    void enterFinishingTask() {
+        if (state_ == State::FinishingTask || isTerminal()) return;
+        WsRequest req;
+        req.appkey = std::string(kAppKey);
+        req.namespace_name = std::string(kNamespace);
+        req.event = "FinishTask";
+        req.task_id = taskId_;
+        std::string error;
+        if (!ws_.sendBinary(serializeWsRequest(req), st_, error) ||
+            cfg_.finishTaskTimeoutMs <= 0) {
+            state_ = State::Completed;
+            return;
         }
-        return true;
+        state_ = State::FinishingTask;
+        phaseDeadline_ =
+            Clock::now() + std::chrono::milliseconds(cfg_.finishTaskTimeoutMs);
+    }
+
+    void stepStarting() {
+        maybeSendPing();
+        drainIncoming();
+        if (state_ != State::Starting) return;
+        const int64_t left = msUntil(phaseDeadline_);
+        if (left <= 0) {
+            enterStreaming();
+        } else {
+            waitForReadable(static_cast<int>(std::clamp<int64_t>(left, 1, 50)));
+        }
+    }
+
+    void stepStreaming() {
+        maybeSendPing();
+        drainIncoming();
+        if (state_ != State::Streaming) return;
+
+        bool audioEof = false;
+        const std::size_t sent = sendAudioBatch(audioEof);
+        if (state_ != State::Streaming) return;
+
+        drainIncoming();
+        if (state_ != State::Streaming) return;
+
+        if (audioEof) {
+            enterFinishingSession();
+        } else if (sent == 0) {
+            waitForReadable(10);
+        }
+    }
+
+    void stepFinishingSession() {
+        maybeSendPing();
+        drainIncoming();
+        if (state_ != State::FinishingSession) return;
+        const int64_t left = msUntil(phaseDeadline_);
+        if (left <= 0) {
+            state_ = State::Completed;
+        } else {
+            waitForReadable(static_cast<int>(std::clamp<int64_t>(left, 1, 50)));
+        }
+    }
+
+    void stepFinishingTask() {
+        drainIncoming();
+        if (state_ != State::FinishingTask) return;
+        const int64_t left = msUntil(phaseDeadline_);
+        if (left <= 0) {
+            state_ = State::Completed;
+        } else {
+            waitForReadable(static_cast<int>(std::clamp<int64_t>(left, 1, 50)));
+        }
     }
 
     bool connectAndStart() {
@@ -115,8 +287,10 @@ private:
         }
 
         CurlHeaderList headers;
-        headers.append("proto-version: v2");
-        headers.append("sdk-version: 2");
+        headers.append("proto-version: " + std::string(kProtoVersion));
+        headers.append("sdk-version: " + std::string(kSdkVersion));
+        headers.append("x-tt-e-k: " + identity.device_id + "+W");
+        headers.append("x-tt-e-b: 1");
         headers.append("x-custom-keepalive: true");
 
         CurlCommonConfig curlCfg{cfg_.connectTimeoutMs, 0, "", cfg_.noProxy};
@@ -126,18 +300,20 @@ private:
             return false;
         }
 
-        taskId_ = generateUuidV4();
+        lastPingAt_ = Clock::now();
+        taskId_ = "ime_win_" + generateUuidV4();
         return sendRequest("StartTask") &&
-               sendRequest("StartSession", buildStartSessionPayload(identity));
+               sendRequest("StartSession",
+                           buildStartSessionPayload(identity, params_));
     }
 
     bool sendRequest(std::string_view event, std::string payload = {},
-                     std::vector<uint8_t> audio = {}, int64_t seqId = 0) {
+                     std::vector<uint8_t> audio = {}, uint64_t seqId = 0) {
         WsRequest req;
+        req.appkey = std::string(kAppKey);
         req.namespace_name = std::string(kNamespace);
         req.event = std::string(event);
         req.task_id = taskId_;
-        if (event != "TaskRequest") req.appkey = std::string(kAppKey);
         req.payload = std::move(payload);
         req.audio = std::move(audio);
         req.seq_id = seqId;
@@ -150,48 +326,102 @@ private:
         return true;
     }
 
+    void maybeSendPing() {
+        if (cfg_.pingIntervalMs <= 0 || isTerminal()) return;
+        const auto now = Clock::now();
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::milliseconds>(now -
+                                                                  lastPingAt_)
+                .count();
+        if (elapsed < cfg_.pingIntervalMs) return;
+        std::string error;
+        if (!ws_.sendText("ping", st_, error)) {
+            fail(std::move(error));
+            return;
+        }
+        lastPingAt_ = now;
+    }
+
+    void handleTextFrame(std::span<const uint8_t> data) {
+        const std::string_view sv(reinterpret_cast<const char *>(data.data()),
+                                  data.size());
+        if (sv == "pong") {
+            return;
+        }
+        if (sv == "ping") {
+            std::string error;
+            if (!ws_.sendText("pong", st_, error)) {
+                fail(std::move(error));
+            }
+        }
+    }
+
     void handleResponse(const WsResponse &resp) {
         if (!resp.task_id.empty() && resp.task_id != taskId_) return;
+        if (resp.event == "TaskStarted" || resp.event == "Pong") {
+            return;
+        }
         if (resp.event == "Ping") {
             sendRequest("Pong");
             return;
         }
-        if (resp.event == "Pong") return;
-        if (resp.event == "SessionStarted") {
-            sessionReady_ = true;
+        if (resp.event == "SessionFailed" || resp.event == "TaskFailed") {
+            fail(resp.event + ": " + std::to_string(resp.status_code) + " " +
+                 resp.status_text);
             return;
         }
-        if (resp.event == "SessionFailed" || resp.event == "TaskFailed") {
-            failed_ = true;
-            emit(AsrEventKind::Error,
-                 resp.event + ": " + std::to_string(resp.status_code) + " " +
-                     resp.status_text);
+        if (resp.status_code != 0 && resp.status_code != kStatusOk) {
+            fail((resp.event.empty() ? std::string("ServerError") : resp.event) +
+                 ": " + std::to_string(resp.status_code) + " " +
+                 resp.status_text);
             return;
+        }
+        if (resp.event == "SessionStarted") {
+            enterStreaming();
         }
         if (!resp.payload.empty()) {
-            sessionReady_ = true;
-            if (auto t = transcript_.applyPayload(resp.payload, resp.seq_id)) {
+            if (state_ == State::Starting) {
+                enterStreaming();
+            }
+            if (auto t = transcript_.applyPayload(resp.payload)) {
                 emit(AsrEventKind::Partial, *t);
             }
         }
-        if (resp.event == "SessionFinished" || resp.event == "TaskFinished") {
-            finalReceived_ = true;
-            if (resp.event != "TaskFinished") sendRequest("FinishTask");
+        if (resp.event == "SessionFinished") {
+            enterFinishingTask();
+        } else if (resp.event == "TaskFinished") {
+            state_ = State::Completed;
         }
     }
 
     void drainIncoming() {
         std::string error;
-        while (active()) {
-            const auto s = ws_.recvNextBinary(rx_, st_, error);
-            if (s == CurlWebSocket::RecvStatus::Again) return;
-            if (s == CurlWebSocket::RecvStatus::Closed) {
-                wsClosed_ = true;
+        while (!isTerminal()) {
+            if (st_.stop_requested()) {
+                state_ = State::Cancelled;
                 return;
             }
-            if (s == CurlWebSocket::RecvStatus::Error) {
-                fail(std::move(error));
+            CurlWebSocket::FrameType frameType =
+                CurlWebSocket::FrameType::Binary;
+            const auto s = ws_.recvNextFrame(frameType, rx_, st_, error);
+            if (s == CurlWebSocket::RecvStatus::Again) return;
+            if (s == CurlWebSocket::RecvStatus::Closed ||
+                s == CurlWebSocket::RecvStatus::Error) {
+                if (st_.stop_requested()) {
+                    state_ = State::Cancelled;
+                } else if (state_ == State::FinishingTask) {
+                    state_ = State::Completed;
+                } else {
+                    fail(s == CurlWebSocket::RecvStatus::Closed
+                             ? std::string(
+                                   "Doubao IME connection closed unexpectedly")
+                             : std::move(error));
+                }
                 return;
+            }
+            if (frameType == CurlWebSocket::FrameType::Text) {
+                handleTextFrame(rx_);
+                continue;
             }
             WsResponse resp;
             std::string parseErr;
@@ -199,32 +429,15 @@ private:
         }
     }
 
-    template <typename Pred>
-    void waitUntil(Pred &&pred, int timeoutMs) {
-        const auto deadline =
-            Clock::now() + std::chrono::milliseconds(timeoutMs);
-        while (active() && !pred()) {
-            drainIncoming();
-            if (!active() || pred()) return;
-            const auto left =
-                std::chrono::duration_cast<std::chrono::milliseconds>(
-                    deadline - Clock::now())
-                    .count();
-            if (left <= 0) return;
-            ws_.waitSocket(POLLIN,
-                           static_cast<int>(std::clamp<int64_t>(left, 1, 50)));
-        }
-    }
-
     std::size_t sendAudioBatch(bool &audioEof) {
         std::size_t sent = 0;
         std::string error;
-        while (sent < kMaxFramesPerDrain && active()) {
+        while (sent < kMaxFramesPerDrain && state_ == State::Streaming) {
             std::size_t n = 0;
             const auto rs = audioBuffer_.readFrame(
                 pcm_, n, st_, std::chrono::milliseconds(0));
             if (rs == PcmRingBuffer::ReadStatus::Aborted) {
-                aborted_ = true;
+                state_ = State::Cancelled;
                 return sent;
             }
             if (rs == PcmRingBuffer::ReadStatus::Eof) {
@@ -237,7 +450,7 @@ private:
                 std::fill(pcm_.begin() + static_cast<std::ptrdiff_t>(n),
                           pcm_.end(), int16_t{0});
             }
-            if (!encoder_.encode10ms(pcm_, opus_, error)) {
+            if (!encoder_.encodeFrame(pcm_, opus_, error)) {
                 fail(std::move(error));
                 return sent;
             }
@@ -252,24 +465,8 @@ private:
         return sent;
     }
 
-    bool streamAudio() {
-        bool audioEof = false;
-        while (active() && !audioEof) {
-            drainIncoming();
-            if (!active()) break;
-
-            const std::size_t sent = sendAudioBatch(audioEof);
-            if (!active()) break;
-
-            drainIncoming();
-            if (active() && !audioEof && sent == 0) {
-                ws_.waitSocket(POLLIN, 10);
-            }
-        }
-        return checkHealthy();
-    }
-
     const DoubaoImeConfig &cfg_;
+    const AsrSessionParams &params_;
     uint64_t sessionId_ = 0;
     PcmRingBuffer &audioBuffer_;
     const AsrEventCallback &callback_;
@@ -279,16 +476,13 @@ private:
     CurlWebSocket ws_;
     TranscriptState transcript_;
     std::string taskId_;
-    int64_t seq_ = 0;
+    uint64_t seq_ = 0;
+    State state_ = State::Starting;
+    Clock::time_point phaseDeadline_{};
+    Clock::time_point lastPingAt_{};
     std::vector<uint8_t> rx_;
     std::vector<uint8_t> opus_;
     std::array<int16_t, kOpusFrameSamples> pcm_{};
-
-    bool sessionReady_ = false;
-    bool finalReceived_ = false;
-    bool wsClosed_ = false;
-    bool failed_ = false;
-    bool aborted_ = false;
 };
 
 class DoubaoImeProvider final : public StreamingAsrBase {
@@ -300,8 +494,7 @@ protected:
     void runSession(const AsrSessionParams &params, PcmRingBuffer &audioBuffer,
                     const AsrEventCallback &callback,
                     std::stop_token st) override {
-        DoubaoSession(config_, params.session_id, audioBuffer, callback, st)
-            .run();
+        DoubaoSession(config_, params, audioBuffer, callback, st).run();
     }
 
 private:
