@@ -334,13 +334,21 @@ void DictationAddon::cancelRecording() {
 void DictationAddon::finishSession(std::string commitText) {
     auto *ic = resetSessionState(false);
     capsuleProxy_.hide();
-    clearUI(ic);
     commitText = processText(
         commitText,
         ProcessOptions{config_.textProcessing->punctuationMode.value()});
-    if (ic && !commitText.empty()) {
+    if (!ic) {
+        return;
+    }
+    // Match Fcitx5 Pinyin/Rime order: commit while the client composition is
+    // still active, then emit the empty preedit update to prevent double
+    // commits in clients like VS Code's xterm.js terminal.
+    ic->inputPanel().reset();
+    if (!commitText.empty()) {
         ic->commitString(commitText);
     }
+    ic->updatePreedit();
+    ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }
 
 void DictationAddon::failSession(const std::string &errorText) {

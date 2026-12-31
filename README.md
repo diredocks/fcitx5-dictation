@@ -7,14 +7,15 @@ A lightweight voice input addon for fcitx5
 - Streaming ASR via Doubao IME
 - Tap, toggle, or hold triggers (including bare modifiers)
 - Punctuation processing and optional silence auto-stop
-- Native Fcitx5 preview and error notifications
+- Native preview and error notifications
 
 ## TODO
 
 - [ ] `Antigravity CLI` ASR engine
+- [ ] LLM post-processing plugin
 - [ ] Wayland `Capsule` overlay UI
 - [ ] Split ASR into standalone plugins
-- [ ] LLM post-processing plugin
+- [ ] Floating-window preview via IME panel
 
 ## Usage
 

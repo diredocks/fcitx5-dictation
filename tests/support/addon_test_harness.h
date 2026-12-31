@@ -87,15 +87,18 @@ public:
 
     std::vector<std::string> committed;
     std::string lastPreedit;
+    std::vector<std::string> events;
 
 protected:
     void commitStringImpl(const std::string &str) override {
         committed.push_back(str);
+        events.push_back("commit:" + str);
     }
     void deleteSurroundingTextImpl(int, unsigned int) override {}
     void forwardKeyImpl(const fcitx::ForwardKeyEvent &) override {}
     void updatePreeditImpl() override {
         lastPreedit = inputPanel().clientPreedit().toString();
+        events.push_back("preedit:" + lastPreedit);
     }
 };
 

@@ -477,3 +477,36 @@ TEST_CASE("Configured punctuation modes filter both Partial preedit and Final co
         h.run();
     }
 }
+
+TEST_CASE("finishSession commits string before clearing client preedit",
+          "[addon][integration]") {
+    AddonTestHarness h;
+    TestInputContext ic(h.instance);
+    ic.setCapabilityFlags(fcitx::CapabilityFlag::Preedit);
+
+    h.add(1, [&]() { h.tapKey(ic, h.trigger); });
+    h.add(90, [&]() {
+        REQUIRE(ic.lastPreedit == "你好");
+        h.tapKey(ic, h.trigger);
+    });
+    h.add(60, [&]() {
+        REQUIRE(ic.events.size() >= 3);
+        const std::size_t n = ic.events.size();
+        CHECK(ic.events[n - 2] == "commit:你好世界。");
+        CHECK(ic.events[n - 1] == "preedit:");
+
+        auto lastPartialIt = ic.events.rend();
+        for (auto it = ic.events.rbegin() + 2; it != ic.events.rend(); ++it) {
+            if (*it == "preedit:你好") {
+                lastPartialIt = it;
+                break;
+            }
+        }
+        REQUIRE(lastPartialIt != ic.events.rend());
+        for (auto it = ic.events.rbegin() + 2; it != lastPartialIt; ++it) {
+            CHECK(*it != "preedit:");
+        }
+    });
+
+    h.run();
+}
