@@ -3,9 +3,7 @@
 #include <arpa/inet.h>
 #include <array>
 #include <cctype>
-#include <chrono>
 #include <cstdint>
-#include <filesystem>
 #include <map>
 #include <netinet/in.h>
 #include <openssl/evp.h>
@@ -51,30 +49,6 @@ inline std::array<uint8_t, 20> sha1(std::string_view data) {
     }
     return digest;
 }
-
-class ScopedTempDir {
-public:
-    explicit ScopedTempDir(const std::string &prefix) {
-        path_ = std::filesystem::temp_directory_path() /
-                (prefix + "_" +
-                 std::to_string(std::chrono::steady_clock::now()
-                                    .time_since_epoch()
-                                    .count()));
-        std::filesystem::create_directories(path_);
-    }
-    ~ScopedTempDir() {
-        std::error_code ec;
-        std::filesystem::remove_all(path_, ec);
-    }
-
-    ScopedTempDir(const ScopedTempDir &) = delete;
-    ScopedTempDir &operator=(const ScopedTempDir &) = delete;
-
-    const std::filesystem::path &path() const noexcept { return path_; }
-
-private:
-    std::filesystem::path path_;
-};
 
 class LoopbackListener {
 public:
@@ -187,8 +161,9 @@ inline bool readHttpRequest(int fd, HttpRequestData &out) {
         while (lineStart < headerPart.size()) {
             lineEnd = headerPart.find("\r\n", lineStart);
             const std::string line = headerPart.substr(
-                lineStart, lineEnd == std::string::npos ? headerPart.size() - lineStart
-                                                      : lineEnd - lineStart);
+                lineStart, lineEnd == std::string::npos
+                               ? headerPart.size() - lineStart
+                               : lineEnd - lineStart);
             const auto colon = line.find(':');
             if (colon != std::string::npos) {
                 std::string k = toLowerAscii(line.substr(0, colon));

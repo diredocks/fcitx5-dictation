@@ -1,33 +1,83 @@
-add_executable(test_common_audio
-    test_common_audio.cpp
-)
-target_link_libraries(test_common_audio PRIVATE
-    dictation_common
-    dictation_audio
-    dictation_asr
-    dictation_processor
-    dictation_compile_warnings
-)
-add_test(NAME test_common_audio COMMAND test_common_audio)
+find_package(Catch2 3 REQUIRED)
+include(Catch)
 
-add_executable(test_addon
-    test_addon.cpp
+add_library(dictation_test_support INTERFACE)
+target_include_directories(dictation_test_support INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}
 )
-target_link_libraries(test_addon PRIVATE
-    dictation_addon
+target_link_libraries(dictation_test_support INTERFACE
     dictation_compile_warnings
+    Catch2::Catch2WithMain
 )
-add_test(NAME test_addon COMMAND test_addon)
 
-add_executable(test_doubao_ime
-    test_doubao_ime.cpp
+function(dictation_add_test_suite)
+    cmake_parse_arguments(ARG "" "NAME;PREFIX" "SOURCES;LIBS" ${ARGN})
+    add_executable(${ARG_NAME} ${ARG_SOURCES})
+    target_link_libraries(${ARG_NAME} PRIVATE
+        dictation_test_support
+        ${ARG_LIBS}
+    )
+    catch_discover_tests(${ARG_NAME}
+        TEST_PREFIX "${ARG_PREFIX}."
+    )
+endfunction()
+
+dictation_add_test_suite(
+    NAME test_common
+    PREFIX common
+    SOURCES
+        common/test_fd.cpp
+        common/test_file_utils.cpp
+        common/test_utf8_utils.cpp
+        common/test_capsule_protocol.cpp
+        common/test_async_worker.cpp
+        common/test_ring_buffer.cpp
+    LIBS
+        dictation_common
 )
-target_link_libraries(test_doubao_ime PRIVATE
-    dictation_asr
-    dictation_common
-    dictation_compile_warnings
-    OpenSSL::Crypto
-    ZLIB::ZLIB
-    nlohmann_json::nlohmann_json
+
+dictation_add_test_suite(
+    NAME test_audio
+    PREFIX audio
+    SOURCES
+        audio/test_rms.cpp
+        audio/test_pulse_capture.cpp
+    LIBS
+        dictation_audio
 )
-add_test(NAME test_doubao_ime COMMAND test_doubao_ime)
+
+dictation_add_test_suite(
+    NAME test_processor
+    PREFIX processor
+    SOURCES
+        processor/test_text_processor.cpp
+    LIBS
+        dictation_processor
+)
+
+dictation_add_test_suite(
+    NAME test_asr
+    PREFIX asr
+    SOURCES
+        asr/test_asr_provider.cpp
+        asr/doubao/test_codec.cpp
+        asr/doubao/test_identity.cpp
+        asr/doubao/test_provider.cpp
+    LIBS
+        dictation_asr
+        OpenSSL::Crypto
+        ZLIB::ZLIB
+        nlohmann_json::nlohmann_json
+)
+
+dictation_add_test_suite(
+    NAME test_addon
+    PREFIX addon
+    SOURCES
+        addon/test_env_listener.cpp
+        addon/test_config.cpp
+        addon/test_hotkey_tracker.cpp
+        addon/test_addon.cpp
+    LIBS
+        dictation_addon
+)

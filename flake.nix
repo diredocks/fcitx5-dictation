@@ -42,6 +42,10 @@
               kdePackages.layer-shell-qt
             ];
 
+            checkInputs = with pkgs; [
+              catch2_3
+            ];
+
             # Keep libfcitx5-dictation.so completely untouched by Qt wrappers.
             dontWrapQtApps = true;
 
@@ -100,6 +104,7 @@
               qt6.qtbase
               qt6.qtwayland
               kdePackages.layer-shell-qt
+              catch2_3
             ];
           };
         });
