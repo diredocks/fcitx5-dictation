@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,16 +26,12 @@ struct OpusEncoderConfig {
     bool set20msFrameDuration = false;
 };
 
+struct OpusEncoderDeleter {
+    void operator()(::OpusEncoder *encoder) const noexcept;
+};
+
 class OpusFrameEncoder {
 public:
-    OpusFrameEncoder() noexcept = default;
-    ~OpusFrameEncoder() noexcept;
-
-    OpusFrameEncoder(const OpusFrameEncoder &) = delete;
-    OpusFrameEncoder &operator=(const OpusFrameEncoder &) = delete;
-    OpusFrameEncoder(OpusFrameEncoder &&other) noexcept;
-    OpusFrameEncoder &operator=(OpusFrameEncoder &&other) noexcept;
-
     /// Initializes with the Doubao preset: 16 kHz mono, 32 kbps CBR, 20 ms.
     bool init(std::string &error);
     bool init(const OpusEncoderConfig &cfg, std::string &error);
@@ -46,7 +43,7 @@ public:
                                    uint32_t &finalRange, std::string &error);
 
 private:
-    ::OpusEncoder *encoder_ = nullptr;
+    std::unique_ptr<::OpusEncoder, OpusEncoderDeleter> encoder_;
 };
 
 } // namespace fcitx::dictation

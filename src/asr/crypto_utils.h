@@ -11,6 +11,10 @@
 
 namespace fcitx::dictation::crypto {
 
+inline std::span<const uint8_t> asBytes(std::string_view text) noexcept {
+    return {reinterpret_cast<const uint8_t *>(text.data()), text.size()};
+}
+
 // Time
 int64_t currentEpochMs();
 std::string formatHttpGmtDate(int64_t epochSec);

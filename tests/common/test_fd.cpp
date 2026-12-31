@@ -23,6 +23,16 @@ TEST_CASE("ScopeExit invokes callback unless dismissed", "[common][fd]") {
         }
         REQUIRE_FALSE(dismissedRan);
     }
+
+    SECTION("accepts lvalue callable") {
+        bool ran = false;
+        auto fn = [&] { ran = true; };
+        {
+            auto guard = makeScopeExit(fn);
+            (void)guard;
+        }
+        REQUIRE(ran);
+    }
 }
 
 TEST_CASE("createDatagramSocketPair returns valid descriptors",
@@ -32,4 +42,10 @@ TEST_CASE("createDatagramSocketPair returns valid descriptors",
     REQUIRE(createDatagramSocketPair(parent, child));
     REQUIRE(parent.valid());
     REQUIRE(child.valid());
+
+    // Self-reset must not close the descriptor.
+    const int raw = parent.get();
+    parent.reset(raw);
+    REQUIRE(parent.get() == raw);
+    CHECK(setFdCloexec(parent.get(), true));
 }

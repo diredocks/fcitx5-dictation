@@ -11,24 +11,10 @@ constexpr std::size_t kMaxOpusPacketBytes = 1275;
 
 } // namespace
 
-OpusFrameEncoder::~OpusFrameEncoder() noexcept {
-    if (encoder_) {
-        opus_encoder_destroy(encoder_);
+void OpusEncoderDeleter::operator()(::OpusEncoder *encoder) const noexcept {
+    if (encoder) {
+        opus_encoder_destroy(encoder);
     }
-}
-
-OpusFrameEncoder::OpusFrameEncoder(OpusFrameEncoder &&other) noexcept
-    : encoder_(std::exchange(other.encoder_, nullptr)) {}
-
-OpusFrameEncoder &
-OpusFrameEncoder::operator=(OpusFrameEncoder &&other) noexcept {
-    if (this != &other) {
-        if (encoder_) {
-            opus_encoder_destroy(encoder_);
-        }
-        encoder_ = std::exchange(other.encoder_, nullptr);
-    }
-    return *this;
 }
 
 bool OpusFrameEncoder::init(std::string &error) {
@@ -43,45 +29,38 @@ bool OpusFrameEncoder::init(std::string &error) {
 }
 
 bool OpusFrameEncoder::init(const OpusEncoderConfig &cfg, std::string &error) {
-    if (encoder_) {
-        opus_encoder_destroy(encoder_);
-        encoder_ = nullptr;
-    }
+    encoder_.reset();
     int err = OPUS_OK;
-    encoder_ = opus_encoder_create(cfg.sampleRate, cfg.channels,
-                                   cfg.application, &err);
-    if (!encoder_ || err != OPUS_OK) {
+    std::unique_ptr<::OpusEncoder, OpusEncoderDeleter> enc(
+        opus_encoder_create(cfg.sampleRate, cfg.channels, cfg.application,
+                            &err));
+    if (!enc || err != OPUS_OK) {
         error = "Opus encoder creation failed: " + std::to_string(err);
-        if (encoder_) {
-            opus_encoder_destroy(encoder_);
-        }
-        encoder_ = nullptr;
         return false;
     }
 
-    bool ok = opus_encoder_ctl(encoder_, OPUS_SET_BITRATE(cfg.bitrate)) ==
+    bool ok = opus_encoder_ctl(enc.get(), OPUS_SET_BITRATE(cfg.bitrate)) ==
               OPUS_OK;
     if (ok && cfg.complexity.has_value()) {
-        ok = opus_encoder_ctl(encoder_,
+        ok = opus_encoder_ctl(enc.get(),
                               OPUS_SET_COMPLEXITY(*cfg.complexity)) == OPUS_OK;
     }
     if (ok && cfg.vbr.has_value()) {
-        ok = opus_encoder_ctl(encoder_, OPUS_SET_VBR(*cfg.vbr ? 1 : 0)) ==
+        ok = opus_encoder_ctl(enc.get(), OPUS_SET_VBR(*cfg.vbr ? 1 : 0)) ==
              OPUS_OK;
     }
     if (ok && cfg.set20msFrameDuration) {
         ok = opus_encoder_ctl(
-                 encoder_,
+                 enc.get(),
                  OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_20_MS)) ==
              OPUS_OK;
     }
 
     if (!ok) {
         error = "Opus encoder configuration failed";
-        opus_encoder_destroy(encoder_);
-        encoder_ = nullptr;
         return false;
     }
+    encoder_ = std::move(enc);
     return true;
 }
 
@@ -98,8 +77,9 @@ bool OpusFrameEncoder::encodeFrame(std::span<const int16_t> pcm,
     }
     out.resize(kMaxOpusPacketBytes);
     const opus_int32 n =
-        opus_encode(encoder_, pcm.data(), static_cast<int>(kOpusFrameSamples),
-                    out.data(), static_cast<opus_int32>(out.size()));
+        opus_encode(encoder_.get(), pcm.data(),
+                    static_cast<int>(kOpusFrameSamples), out.data(),
+                    static_cast<opus_int32>(out.size()));
     if (n < 0) {
         out.clear();
         error = "Opus encoding failed: " + std::to_string(n);
@@ -117,7 +97,8 @@ bool OpusFrameEncoder::encodeFrameWithFinalRange(std::span<const int16_t> pcm,
         return false;
     }
     opus_uint32 range = 0;
-    if (opus_encoder_ctl(encoder_, OPUS_GET_FINAL_RANGE(&range)) != OPUS_OK) {
+    if (opus_encoder_ctl(encoder_.get(), OPUS_GET_FINAL_RANGE(&range)) !=
+        OPUS_OK) {
         out.clear();
         error = "Opus OPUS_GET_FINAL_RANGE failed";
         return false;

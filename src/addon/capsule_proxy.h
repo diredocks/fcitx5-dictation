@@ -1,6 +1,6 @@
 #pragma once
 
-#include <string>
+#include <string_view>
 
 #include "common/capsule_protocol.h"
 #include "common/fd.h"
@@ -13,17 +13,14 @@ namespace fcitx::dictation {
 /// Step 4 implements anonymous socketpair spawning and PR_SET_PDEATHSIG.
 class CapsuleProxy {
 public:
-    CapsuleProxy() = default;
-    ~CapsuleProxy() = default;
-
     bool isAvailable() const noexcept;
-    void updateListening(const std::string &text, float rms);
-    void updateFinalizing(const std::string &text);
-    void showError(const std::string &message);
+    void updateListening(std::string_view text, float rms);
+    void updateFinalizing(std::string_view text);
+    void showError(std::string_view message);
     void hide();
 
 private:
-    bool sendCommand(CapsuleCommandKind kind, const std::string &text,
+    bool sendCommand(CapsuleCommandKind kind, std::string_view text,
                      float rms = 0.0f) noexcept;
 
     UniqueFd socketFd_;

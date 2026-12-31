@@ -31,10 +31,15 @@ public:
                  std::stop_token st)
         : cfg_(cfg),
           sessionId_(params.session_id),
-          audioBuffer_(audioBuffer),
           callback_(callback),
-          st_(st),
+          st_(std::move(st)),
           reader_(audioBuffer, cfg.leadSilenceFrames) {}
+
+    ~SogouSession() = default;
+    SogouSession(const SogouSession &) = delete;
+    SogouSession &operator=(const SogouSession &) = delete;
+    SogouSession(SogouSession &&) = delete;
+    SogouSession &operator=(SogouSession &&) = delete;
 
     void run() {
         std::string error;
@@ -127,10 +132,8 @@ public:
             const auto wrapped = wrapSogouOpusFrame(opus);
             batch.insert(batch.end(), wrapped.begin(), wrapped.end());
             ++frameCount;
-            if (frameCount >= kPackFrames) {
-                if (!sendBatch()) {
-                    return;
-                }
+            if (frameCount >= kPackFrames && !sendBatch()) {
+                return;
             }
         }
 
@@ -172,7 +175,6 @@ private:
 
     const SogouImeConfig &cfg_;
     uint64_t sessionId_ = 0;
-    PcmRingBuffer &audioBuffer_;
     const AsrEventCallback &callback_;
     std::stop_token st_;
     PcmFrameReader reader_;
@@ -205,10 +207,10 @@ std::vector<uint8_t> wrapSogouOpusFrame(std::span<const uint8_t> opus) {
     out.push_back('u');
     out.push_back('s');
     const auto len = static_cast<uint32_t>(opus.size());
-    out.push_back(static_cast<uint8_t>(len & 0xFF));
-    out.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
-    out.push_back(static_cast<uint8_t>((len >> 16) & 0xFF));
-    out.push_back(static_cast<uint8_t>((len >> 24) & 0xFF));
+    out.push_back(static_cast<uint8_t>(len & 0xFFu));
+    out.push_back(static_cast<uint8_t>((len >> 8u) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((len >> 16u) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((len >> 24u) & 0xFFu));
     out.insert(out.end(), opus.begin(), opus.end());
     return out;
 }

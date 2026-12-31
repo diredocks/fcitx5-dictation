@@ -1,7 +1,7 @@
 #include "common/ring_buffer.h"
 
 #include <algorithm>
-#include <cstring>
+#include <utility>
 
 namespace fcitx::dictation {
 
@@ -13,8 +13,7 @@ void PcmRingBuffer::copyToStorage(std::span<const int16_t> samples) noexcept {
     if (samples.size() >= capacity_) {
         droppedSamples_ += size_ + (samples.size() - capacity_);
         const std::size_t offset = samples.size() - capacity_;
-        std::memcpy(storage_.data(), samples.data() + offset,
-                    capacity_ * sizeof(int16_t));
+        std::copy_n(samples.data() + offset, capacity_, storage_.data());
         head_ = 0;
         size_ = capacity_;
         return;
@@ -29,12 +28,10 @@ void PcmRingBuffer::copyToStorage(std::span<const int16_t> samples) noexcept {
 
     const std::size_t writePos = (head_ + size_) % capacity_;
     const std::size_t first = std::min(samples.size(), capacity_ - writePos);
-    std::memcpy(storage_.data() + writePos, samples.data(),
-                first * sizeof(int16_t));
+    std::copy_n(samples.data(), first, storage_.data() + writePos);
     const std::size_t second = samples.size() - first;
     if (second > 0) {
-        std::memcpy(storage_.data(), samples.data() + first,
-                    second * sizeof(int16_t));
+        std::copy_n(samples.data() + first, second, storage_.data());
     }
     size_ += samples.size();
 }
@@ -47,11 +44,10 @@ std::size_t PcmRingBuffer::copyFromStorage(std::span<int16_t> dst,
     }
 
     const std::size_t first = std::min(toRead, capacity_ - head_);
-    std::memcpy(dst.data(), storage_.data() + head_, first * sizeof(int16_t));
+    std::copy_n(storage_.data() + head_, first, dst.data());
     const std::size_t second = toRead - first;
     if (second > 0) {
-        std::memcpy(dst.data() + first, storage_.data(),
-                    second * sizeof(int16_t));
+        std::copy_n(storage_.data(), second, dst.data() + first);
     }
     head_ = (head_ + toRead) % capacity_;
     size_ -= toRead;
@@ -81,7 +77,7 @@ PcmRingBuffer::ReadStatus PcmRingBuffer::read(
     }
 
     std::unique_lock lock(mutex_);
-    cv_.wait_for(lock, st, timeout, [this] {
+    cv_.wait_for(lock, std::move(st), timeout, [this] {
         return aborted_ || size_ > 0 || eof_;
     });
 
@@ -105,7 +101,7 @@ PcmRingBuffer::ReadStatus PcmRingBuffer::readFrame(
     }
 
     std::unique_lock lock(mutex_);
-    cv_.wait_for(lock, st, timeout, [this, need = dst.size()] {
+    cv_.wait_for(lock, std::move(st), timeout, [this, need = dst.size()] {
         return aborted_ || size_ >= need || eof_;
     });
 

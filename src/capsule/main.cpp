@@ -1,21 +1,25 @@
 #include <QApplication>
 #include <LayerShellQt/Window>
 
-#include <cstdlib>
-#include <cstring>
+#include <charconv>
+#include <span>
+#include <string_view>
 
 #include "common/capsule_protocol.h"
 #include "common/fd.h"
 
 namespace {
 
-int parseSocketFdArg(int argc, char *argv[]) {
-    for (int i = 1; i + 1 < argc; ++i) {
-        if (std::strcmp(argv[i], "--socket-fd") == 0) {
-            char *end = nullptr;
-            const long val = std::strtol(argv[i + 1], &end, 10);
-            if (end != argv[i + 1] && *end == '\0' && val >= 0) {
-                return static_cast<int>(val);
+int parseSocketFdArg(std::span<char *> args) {
+    for (std::size_t i = 1; i + 1 < args.size(); ++i) {
+        if (std::string_view(args[i]) == "--socket-fd") {
+            const std::string_view raw(args[i + 1]);
+            int val = -1;
+            const auto [ptr, ec] =
+                std::from_chars(raw.data(), raw.data() + raw.size(), val);
+            if (ec == std::errc{} && ptr == raw.data() + raw.size() &&
+                val >= 0) {
+                return val;
             }
         }
     }
@@ -26,7 +30,9 @@ int parseSocketFdArg(int argc, char *argv[]) {
 
 int main(int argc, char *argv[]) {
     // Step 1 skeleton: full LayerShellQt wave capsule UI is Step 4.
-    fcitx::dictation::UniqueFd socketFd(parseSocketFdArg(argc, argv));
+    const std::span<char *> args(argv, argc > 0 ? static_cast<std::size_t>(argc)
+                                                : 0);
+    fcitx::dictation::UniqueFd socketFd(parseSocketFdArg(args));
     if (!socketFd.valid()) {
         return 1;
     }

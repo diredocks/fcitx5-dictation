@@ -75,14 +75,12 @@ bool parseWsResponse(std::span<const uint8_t> data, WsResponse &out,
 
 std::optional<std::string>
 TranscriptState::applyPayload(std::string_view jsonPayload) {
-    nlohmann::json body;
-    try {
-        body = nlohmann::json::parse(jsonPayload);
-    } catch (...) {
+    const auto body = nlohmann::json::parse(jsonPayload, nullptr, false);
+    if (body.is_discarded() || !body.is_object()) {
         return std::nullopt;
     }
     const auto resultsIt = body.find("results");
-    if (!body.is_object() || resultsIt == body.end() || !resultsIt->is_array() ||
+    if (resultsIt == body.end() || !resultsIt->is_array() ||
         resultsIt->empty() || !(*resultsIt)[0].is_object()) {
         return std::nullopt;
     }

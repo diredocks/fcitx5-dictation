@@ -52,8 +52,8 @@ private:
     fcitx::Key activeTriggerKey_;
     fcitx::KeySym heldSym_ = FcitxKey_None;
     fcitx::KeySym swallowReleaseSym_ = FcitxKey_None;
-    std::chrono::steady_clock::time_point pressTime_{};
-    std::chrono::steady_clock::time_point lastTriggerPressTime_{};
+    std::chrono::steady_clock::time_point pressTime_;
+    std::chrono::steady_clock::time_point lastTriggerPressTime_;
 };
 
 } // namespace fcitx::dictation

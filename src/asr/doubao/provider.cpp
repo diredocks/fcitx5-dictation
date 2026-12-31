@@ -7,6 +7,7 @@
 #include <poll.h>
 #include <utility>
 
+#include "asr/crypto_utils.h"
 #include "asr/curl_session.h"
 #include "common/utf8_utils.h"
 
@@ -52,8 +53,7 @@ std::string buildContextBase64(const AsrSessionParams &params) {
     const std::string ctxJson =
         nlohmann::json{{"chat", nlohmann::json::array({{{"data", dataJson}}})}}
             .dump();
-    return base64Encode(std::span<const uint8_t>(
-        reinterpret_cast<const uint8_t *>(ctxJson.data()), ctxJson.size()));
+    return base64Encode(crypto::asBytes(ctxJson));
 }
 
 std::string buildStartSessionPayload(const DeviceIdentity &id,
@@ -103,12 +103,14 @@ public:
           sessionId_(params.session_id),
           audioBuffer_(audioBuffer),
           callback_(callback),
-          st_(st) {}
+          st_(std::move(st)) {}
 
     ~DoubaoSession() { ws_.closeGracefully(); }
 
     DoubaoSession(const DoubaoSession &) = delete;
     DoubaoSession &operator=(const DoubaoSession &) = delete;
+    DoubaoSession(DoubaoSession &&) = delete;
+    DoubaoSession &operator=(DoubaoSession &&) = delete;
 
     void run() {
         if (!connectAndStart()) return;
@@ -478,8 +480,8 @@ private:
     std::string taskId_;
     uint64_t seq_ = 0;
     State state_ = State::Starting;
-    Clock::time_point phaseDeadline_{};
-    Clock::time_point lastPingAt_{};
+    Clock::time_point phaseDeadline_;
+    Clock::time_point lastPingAt_;
     std::vector<uint8_t> rx_;
     std::vector<uint8_t> opus_;
     std::array<int16_t, kOpusFrameSamples> pcm_{};

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstring>
 #include <nlohmann/json.hpp>
@@ -45,12 +46,16 @@ public:
                   std::stop_token st)
         : cfg_(cfg),
           sessionId_(params.session_id),
-          audioBuffer_(audioBuffer),
           callback_(callback),
-          st_(st),
+          st_(std::move(st)),
           reader_(audioBuffer, cfg.leadSilenceFrames) {}
 
     ~WeTypeSession() { ws_.closeGracefully(); }
+
+    WeTypeSession(const WeTypeSession &) = delete;
+    WeTypeSession &operator=(const WeTypeSession &) = delete;
+    WeTypeSession(WeTypeSession &&) = delete;
+    WeTypeSession &operator=(WeTypeSession &&) = delete;
 
     void run() {
         std::string error;
@@ -258,11 +263,7 @@ private:
         req.str(4, device_);
         if (!needUin) {
             uint64_t uinNum = 0;
-            try {
-                uinNum = std::stoull(uin_);
-            } catch (...) {
-                uinNum = 0;
-            }
+            std::from_chars(uin_.data(), uin_.data() + uin_.size(), uinNum);
             req.varint(5, uinNum);
         }
         req.str(7, "").str(8, kDeviceModel).str(9, "");
@@ -303,11 +304,8 @@ private:
                                  std::string(kDeviceModel) +
                                  crypto::generateRandomLowerAscii(12);
         const std::string sigInput = body + std::string(kSignKey);
-        const std::string sig = crypto::hexEncode(
-            crypto::md5(std::span<const uint8_t>(
-                reinterpret_cast<const uint8_t *>(sigInput.data()),
-                sigInput.size())),
-            true);
+        const std::string sig =
+            crypto::hexEncode(crypto::md5(crypto::asBytes(sigInput)), true);
         device_ = body + sig;
 
         if (!exchangeKey(true, error)) {
@@ -357,17 +355,13 @@ private:
                 device_ = savedDevice;
                 uin_ = savedUin;
                 std::string exErr;
-                if (!exchangeKey(false, exErr)) {
-                    if (!registerDevice(error)) {
-                        return false;
-                    }
+                if (!exchangeKey(false, exErr) && !registerDevice(error)) {
+                    return false;
                 }
             }
         }
-        if (!hasSaved) {
-            if (!registerDevice(error)) {
-                return false;
-            }
+        if (!hasSaved && !registerDevice(error)) {
+            return false;
         }
 
         if (!hasSaved || savedDevice != device_ || savedUin != uin_) {
@@ -463,7 +457,6 @@ private:
 
     const WeTypeConfig &cfg_;
     uint64_t sessionId_ = 0;
-    PcmRingBuffer &audioBuffer_;
     const AsrEventCallback &callback_;
     std::stop_token st_;
     PcmFrameReader reader_;

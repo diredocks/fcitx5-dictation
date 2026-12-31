@@ -1,3 +1,4 @@
+#include <cmath>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -47,4 +48,14 @@ TEST_CASE("CapsuleEvent round-trips on reverse channel",
     const auto ev = recvCapsuleEvent(parent.get());
     REQUIRE(ev.has_value());
     CHECK(ev->kind == CapsuleEventKind::RequestStop);
+}
+
+TEST_CASE("CapsuleCommand sanitizes non-finite RMS to zero",
+          "[common][capsule_protocol]") {
+    const auto encoded = encodeCapsuleCommand(
+        {CapsuleCommandKind::Listening, std::nanf(""), "hi"});
+    const auto decoded = decodeCapsuleCommand(encoded);
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->rms == 0.0f);
+    CHECK(decoded->text == "hi");
 }

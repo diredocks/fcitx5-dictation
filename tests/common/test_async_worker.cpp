@@ -29,3 +29,20 @@ TEST_CASE("AsyncWorker catches worker exceptions and reports error callback",
     REQUIRE(gotError.load());
     CHECK(message == "boom");
 }
+
+TEST_CASE("ThreadReaper shutdown is idempotent and post-shutdown retire joins",
+          "[common][async_worker]") {
+    ThreadReaper reaper;
+    reaper.shutdown();
+    reaper.shutdown();
+
+    std::atomic<bool> finished{false};
+    std::jthread t([&](std::stop_token st) {
+        while (!st.stop_requested()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        finished.store(true);
+    });
+    reaper.retire(std::move(t));
+    CHECK(finished.load());
+}

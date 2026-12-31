@@ -17,7 +17,15 @@ namespace fcitx::dictation {
 class AudioCaptureBackend {
 public:
     virtual ~AudioCaptureBackend() = default;
+    AudioCaptureBackend(const AudioCaptureBackend &) = delete;
+    AudioCaptureBackend &operator=(const AudioCaptureBackend &) = delete;
+    AudioCaptureBackend(AudioCaptureBackend &&) = delete;
+    AudioCaptureBackend &operator=(AudioCaptureBackend &&) = delete;
+
     virtual bool readFrame(std::span<int16_t> frame, std::string &error) = 0;
+
+protected:
+    AudioCaptureBackend() = default;
 };
 
 using AudioStreamFactory =

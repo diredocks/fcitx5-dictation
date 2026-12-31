@@ -23,9 +23,10 @@ public:
     ThreadReaper &operator=(ThreadReaper &&) = delete;
 
     void retire(std::jthread &&thread);
+    void shutdown();
 
 private:
-    void run(std::stop_token st);
+    void run();
 
     std::mutex mutex_;
     std::condition_variable cv_;
@@ -46,6 +47,8 @@ public:
 
     AsyncWorker(const AsyncWorker &) = delete;
     AsyncWorker &operator=(const AsyncWorker &) = delete;
+    AsyncWorker(AsyncWorker &&) = delete;
+    AsyncWorker &operator=(AsyncWorker &&) = delete;
 
     void start(TaskFn task, ErrorFn onError = {});
     void stop();

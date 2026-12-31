@@ -23,6 +23,11 @@ public:
     enum class ReadStatus { Ok, Eof, Aborted, Timeout };
 
     explicit PcmRingBuffer(std::size_t capacitySamples = kDefaultCapacitySamples);
+    ~PcmRingBuffer() = default;
+    PcmRingBuffer(const PcmRingBuffer &) = delete;
+    PcmRingBuffer &operator=(const PcmRingBuffer &) = delete;
+    PcmRingBuffer(PcmRingBuffer &&) = delete;
+    PcmRingBuffer &operator=(PcmRingBuffer &&) = delete;
 
     /// Writes samples into the circular buffer. Overwrites oldest unread
     /// samples when full so recent speech is preserved.

@@ -15,15 +15,18 @@ void StreamingAsrBase::start(const AsrSessionParams &params,
                              AsrEventCallback callback) {
     buffer_ = std::move(audioBuffer);
     const uint64_t sessionId = params.session_id;
-    auto task = [this, params, buffer = buffer_, callback](std::stop_token st) {
+    auto onErrorCb = callback;
+    auto task = [this, params, buffer = buffer_,
+                 callback = std::move(callback)](std::stop_token st) {
         if (!buffer) {
             return;
         }
-        runSession(params, *buffer, callback, st);
+        runSession(params, *buffer, callback, std::move(st));
     };
-    auto onError = [sessionId, callback](std::string err) {
-        if (callback) {
-            callback(AsrEvent{sessionId, AsrEventKind::Error, std::move(err)});
+    auto onError = [sessionId, onErrorCb = std::move(onErrorCb)](std::string err) {
+        if (onErrorCb) {
+            onErrorCb(
+                AsrEvent{sessionId, AsrEventKind::Error, std::move(err)});
         }
     };
     worker_.start(std::move(task), std::move(onError));

@@ -2,13 +2,13 @@
 
 #include <cerrno>
 #include <cstdlib>
-#include <cstring>
 #include <fcntl.h>
 #include <fstream>
 #include <iterator>
 #include <span>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <system_error>
 #include <thread>
 #include <unistd.h>
 #include <utility>
@@ -16,6 +16,10 @@
 namespace fcitx::dictation {
 
 namespace {
+
+std::string errnoMessage(int err) {
+    return std::generic_category().message(err);
+}
 
 bool writeAllFd(int fd, std::span<const char> data, std::string &error) {
     std::size_t offset = 0;
@@ -26,7 +30,7 @@ bool writeAllFd(int fd, std::span<const char> data, std::string &error) {
             if (errno == EINTR) {
                 continue;
             }
-            error = std::string("write failed: ") + std::strerror(errno);
+            error = "write failed: " + errnoMessage(errno);
             return false;
         }
         offset += static_cast<std::size_t>(n);
@@ -38,7 +42,7 @@ bool writeAllFd(int fd, std::span<const char> data, std::string &error) {
 
 std::filesystem::path xdgCacheDir() {
     if (const char *xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg) {
-        return std::filesystem::path(xdg);
+        return {xdg};
     }
     if (const char *home = std::getenv("HOME"); home && *home) {
         return std::filesystem::path(home) / ".cache";
@@ -79,24 +83,24 @@ bool writeFileAtomic(const std::filesystem::path &path,
         (parent / (path.filename().string() + ".tmp.XXXXXX")).string();
     const int rawFd = ::mkstemp(tmpl.data());
     if (rawFd < 0) {
-        error = std::string("mkstemp failed: ") + std::strerror(errno);
+        error = "mkstemp failed: " + errnoMessage(errno);
         return false;
     }
     UniqueFd fd(rawFd);
-    auto unlinkGuard = makeScopeExit([&tmpl]() { ::unlink(tmpl.c_str()); });
+    auto unlinkGuard = makeScopeExit([&tmpl] { ::unlink(tmpl.c_str()); });
 
     ::fchmod(fd.get(), mode);
     if (!writeAllFd(fd.get(), content, error)) {
         return false;
     }
     if (::fsync(fd.get()) != 0) {
-        error = std::string("fsync failed: ") + std::strerror(errno);
+        error = "fsync failed: " + errnoMessage(errno);
         return false;
     }
     fd.reset();
 
     if (::rename(tmpl.c_str(), path.c_str()) != 0) {
-        error = std::string("rename failed: ") + std::strerror(errno);
+        error = "rename failed: " + errnoMessage(errno);
         return false;
     }
     unlinkGuard.dismiss();
@@ -133,7 +137,7 @@ bool FileLock::acquire(const std::filesystem::path &lockPath,
 
     UniqueFd fd(::open(lockPath.c_str(), O_CREAT | O_RDWR, 0600));
     if (!fd) {
-        error = std::string("Failed to open lock file: ") + std::strerror(errno);
+        error = "Failed to open lock file: " + errnoMessage(errno);
         return false;
     }
     ::fchmod(fd.get(), 0600);
@@ -141,7 +145,7 @@ bool FileLock::acquire(const std::filesystem::path &lockPath,
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (::flock(fd.get(), LOCK_EX | LOCK_NB) != 0) {
         if (errno != EWOULDBLOCK) {
-            error = std::string("flock failed: ") + std::strerror(errno);
+            error = "flock failed: " + errnoMessage(errno);
             return false;
         }
         if (st.stop_requested()) {

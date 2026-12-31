@@ -38,12 +38,16 @@ public:
                 std::stop_token st)
         : cfg_(cfg),
           sessionIdParam_(params.session_id),
-          audioBuffer_(audioBuffer),
           callback_(callback),
-          st_(st),
+          st_(std::move(st)),
           reader_(audioBuffer, cfg.leadSilenceFrames) {}
 
     ~QwenSession() { ws_.closeGracefully(); }
+
+    QwenSession(const QwenSession &) = delete;
+    QwenSession &operator=(const QwenSession &) = delete;
+    QwenSession(QwenSession &&) = delete;
+    QwenSession &operator=(QwenSession &&) = delete;
 
     void run() {
         const auto idPath = identityPath();
@@ -132,15 +136,13 @@ public:
             return;
         }
 
-        if (!transportError) {
-            if (!pcmBytes.empty()) {
-                pcmBytes.resize(kPcmChunkBytes, 0);
-                const auto pkt = buildAsrSendPacket(
-                    auth_.chid, qwenSessionId_, roundId_, pcmBytes,
-                    std::to_string(crypto::currentEpochMs()));
-                if (!ws_.sendBinary(pkt, st_, error)) {
-                    transportError = true;
-                }
+        if (!transportError && !pcmBytes.empty()) {
+            pcmBytes.resize(kPcmChunkBytes, 0);
+            const auto pkt = buildAsrSendPacket(
+                auth_.chid, qwenSessionId_, roundId_, pcmBytes,
+                std::to_string(crypto::currentEpochMs()));
+            if (!ws_.sendBinary(pkt, st_, error)) {
+                transportError = true;
             }
         }
         if (!transportError) {
@@ -287,13 +289,9 @@ private:
     }
 
     void handleMessage(std::span<const uint8_t> data) {
-        nlohmann::json v;
-        try {
-            v = nlohmann::json::parse(data.begin(), data.end());
-        } catch (...) {
-            return;
-        }
-        if (!v.is_object()) {
+        const auto v =
+            nlohmann::json::parse(data.begin(), data.end(), nullptr, false);
+        if (v.is_discarded() || !v.is_object()) {
             return;
         }
         if (const auto dataIt = v.find("data");
@@ -321,7 +319,6 @@ private:
 
     const QwenImeConfig &cfg_;
     uint64_t sessionIdParam_ = 0;
-    PcmRingBuffer &audioBuffer_;
     const AsrEventCallback &callback_;
     std::stop_token st_;
     PcmFrameReader reader_;
@@ -356,10 +353,7 @@ QwenAuth buildQwenAuth(std::string_view utdid, std::string_view chid,
                        std::string_view reqtMs) {
     std::array<uint8_t, 16> key{};
     std::memcpy(key.data(), kAesKey.data(), 16);
-    const auto enc = crypto::aes128CbcEncrypt(
-        key, key,
-        std::span<const uint8_t>(
-            reinterpret_cast<const uint8_t *>(utdid.data()), utdid.size()));
+    const auto enc = crypto::aes128CbcEncrypt(key, key, crypto::asBytes(utdid));
     std::vector<uint8_t> packed;
     packed.reserve(2 + enc.size());
     packed.push_back(0x4E);
@@ -369,12 +363,8 @@ QwenAuth buildQwenAuth(std::string_view utdid, std::string_view chid,
     const std::string ut = crypto::base64Encode(packed);
     std::string signInput;
     signInput.append(ut).append(kVe).append(chid).append(reqtMs);
-    const auto mac = crypto::hmacSha1(
-        std::span<const uint8_t>(
-            reinterpret_cast<const uint8_t *>(kHmacKey.data()), kHmacKey.size()),
-        std::span<const uint8_t>(
-            reinterpret_cast<const uint8_t *>(signInput.data()),
-            signInput.size()));
+    const auto mac = crypto::hmacSha1(crypto::asBytes(kHmacKey),
+                                      crypto::asBytes(signInput));
     return QwenAuth{ut, std::string(chid), std::string(reqtMs),
                     "4ea4" + crypto::hexEncode(mac, false)};
 }

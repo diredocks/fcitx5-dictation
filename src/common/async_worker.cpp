@@ -6,9 +6,13 @@
 namespace fcitx::dictation {
 
 ThreadReaper::ThreadReaper()
-    : reaper_([this](std::stop_token st) { run(st); }) {}
+    : reaper_([this] { run(); }) {}
 
 ThreadReaper::~ThreadReaper() {
+    shutdown();
+}
+
+void ThreadReaper::shutdown() {
     {
         std::scoped_lock lock(mutex_);
         shuttingDown_ = true;
@@ -25,13 +29,18 @@ void ThreadReaper::retire(std::jthread &&thread) {
     }
     thread.request_stop();
     {
-        std::scoped_lock lock(mutex_);
-        pending_.push_back(std::move(thread));
+        std::unique_lock lock(mutex_);
+        if (!shuttingDown_) {
+            pending_.push_back(std::move(thread));
+            lock.unlock();
+            cv_.notify_one();
+            return;
+        }
     }
-    cv_.notify_one();
+    thread.join();
 }
 
-void ThreadReaper::run(std::stop_token) {
+void ThreadReaper::run() {
     while (true) {
         std::jthread current;
         {

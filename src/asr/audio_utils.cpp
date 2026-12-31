@@ -31,9 +31,9 @@ PcmFrameReader::readNext20ms(std::array<int16_t, kOpusFrameSamples> &out,
 void appendPcmLeBytes(std::span<const int16_t> pcm, std::vector<uint8_t> &out) {
     out.reserve(out.size() + pcm.size() * 2);
     for (int16_t sample : pcm) {
-        const auto u = static_cast<uint16_t>(sample);
-        out.push_back(static_cast<uint8_t>(u & 0xFF));
-        out.push_back(static_cast<uint8_t>((u >> 8) & 0xFF));
+        const auto u = static_cast<unsigned int>(static_cast<uint16_t>(sample));
+        out.push_back(static_cast<uint8_t>(u & 0xFFu));
+        out.push_back(static_cast<uint8_t>((u >> 8u) & 0xFFu));
     }
 }
 
@@ -48,12 +48,8 @@ bool loadCachedJson(const std::filesystem::path &path, nlohmann::json &out) {
     if (!readTextFile(path, text, err)) {
         return false;
     }
-    try {
-        out = nlohmann::json::parse(text);
-        return out.is_object();
-    } catch (...) {
-        return false;
-    }
+    out = nlohmann::json::parse(text, nullptr, false);
+    return !out.is_discarded() && out.is_object();
 }
 
 bool saveCachedJson(const std::filesystem::path &path,

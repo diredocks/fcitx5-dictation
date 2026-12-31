@@ -1,5 +1,6 @@
 #include "addon/hotkey_tracker.h"
 
+#include <algorithm>
 #include <fcitx-utils/keysymgen.h>
 
 namespace fcitx::dictation {
@@ -14,12 +15,9 @@ fcitx::KeySym HotkeyTracker::canonicalSym(fcitx::KeySym sym) noexcept {
 bool HotkeyTracker::matchesTriggerKeys(const fcitx::Key &eventKey,
                                        const fcitx::KeyList &triggerKeys) {
     const fcitx::Key norm = eventKey.normalize();
-    for (const auto &tk : triggerKeys) {
-        if (norm.check(tk.normalize())) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(triggerKeys, [&norm](const fcitx::Key &tk) {
+        return norm.check(tk.normalize());
+    });
 }
 
 void HotkeyTracker::reset() noexcept {

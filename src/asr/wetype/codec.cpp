@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
+#include <format>
 
 #include "asr/crypto_utils.h"
 #include "asr/protobuf_utils.h"
@@ -125,11 +125,9 @@ Point pointMul(u128 k, Point point) noexcept {
 }
 
 std::string u128ToHexUpper32(u128 v) {
-    char buf[33];
-    const auto hi = static_cast<unsigned long long>(v >> 64);
-    const auto lo = static_cast<unsigned long long>(v);
-    std::snprintf(buf, sizeof(buf), "%016llX%016llX", hi, lo);
-    return std::string(buf);
+    const auto hi = static_cast<uint64_t>(v >> 64);
+    const auto lo = static_cast<uint64_t>(v);
+    return std::format("{:016X}{:016X}", hi, lo);
 }
 
 bool parseHexU128(std::string_view hex, u128 &out) noexcept {
@@ -211,7 +209,7 @@ bool snappyDecompress(std::span<const uint8_t> buf, std::vector<uint8_t> &out,
         if (!readByte(tag)) {
             return false;
         }
-        const std::size_t kind = tag & 0x03;
+        const std::size_t kind = tag & 0x03u;
         if (kind == 0) {
             std::size_t n = tag >> 2;
             if (n >= 60) {
@@ -239,7 +237,8 @@ bool snappyDecompress(std::span<const uint8_t> buf, std::vector<uint8_t> &out,
             if (!readByte(lo)) {
                 return false;
             }
-            if (!copyBack(((tag >> 5) << 8) | lo, ((tag >> 2) & 0x07) + 4)) {
+            if (!copyBack(((tag >> 5u) << 8u) | lo,
+                          ((tag >> 2u) & 0x07u) + 4)) {
                 return false;
             }
         } else if (kind == 2) {
@@ -295,7 +294,7 @@ Keypair secp128r1Keypair() {
 bool secp128r1SharedX(u128 priv, std::string_view serverPubHex,
                       std::string &outHex32, std::string &error) {
     outHex32.clear();
-    if (serverPubHex.size() != 66 || serverPubHex.substr(0, 2) != "04") {
+    if (serverPubHex.size() != 66 || !serverPubHex.starts_with("04")) {
         error = "WeType server public key invalid";
         return false;
     }
@@ -327,8 +326,8 @@ frameWeTypeOpusBatch(std::span<const std::vector<uint8_t>> batch,
         framed.push_back(0);
     }
     for (const auto &p : batch) {
-        framed.push_back(static_cast<uint8_t>(p.size() & 0xFF));
-        framed.push_back(static_cast<uint8_t>((p.size() >> 8) & 0xFF));
+        framed.push_back(static_cast<uint8_t>(p.size() & 0xFFu));
+        framed.push_back(static_cast<uint8_t>((p.size() >> 8u) & 0xFFu));
         framed.insert(framed.end(), p.begin(), p.end());
     }
     return framed;
@@ -377,8 +376,7 @@ buildHttpWsFrame(std::string_view path, std::span<const uint8_t> body,
             .append(taskStr);
     }
     signInput.append(kSignKey);
-    const auto signDigest = crypto::sha256(std::span<const uint8_t>(
-        reinterpret_cast<const uint8_t *>(signInput.data()), signInput.size()));
+    const auto signDigest = crypto::sha256(crypto::asBytes(signInput));
     const std::string sign = crypto::hexEncode(signDigest, true);
 
     pb::Writer http;

@@ -21,23 +21,23 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 void appendLe32(std::vector<uint8_t> &out, uint32_t v) {
-    out.push_back(static_cast<uint8_t>(v & 0xFF));
-    out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
-    out.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
-    out.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
 }
 
 void appendBe32(std::vector<uint8_t> &out, uint32_t v) {
-    out.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
-    out.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
-    out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
-    out.push_back(static_cast<uint8_t>(v & 0xFF));
+    out.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
 }
 
 uint32_t readLe32(const uint8_t *p) noexcept {
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8u) |
+           (static_cast<uint32_t>(p[2]) << 16u) |
+           (static_cast<uint32_t>(p[3]) << 24u);
 }
 
 std::string toUpperAscii(std::string s) {
@@ -102,10 +102,15 @@ public:
                  std::stop_token st)
         : cfg_(cfg),
           sessionId_(params.session_id),
-          audioBuffer_(audioBuffer),
           callback_(callback),
-          st_(st),
+          st_(std::move(st)),
           reader_(audioBuffer, cfg.leadSilenceFrames) {}
+
+    ~BaiduSession() = default;
+    BaiduSession(const BaiduSession &) = delete;
+    BaiduSession &operator=(const BaiduSession &) = delete;
+    BaiduSession(BaiduSession &&) = delete;
+    BaiduSession &operator=(BaiduSession &&) = delete;
 
     void run() {
         std::string error;
@@ -161,10 +166,7 @@ public:
         const auto startPkt = buildStartPacket(sn, cuid);
         static constexpr std::string_view kRealtimeLog =
             R"({"realtime-log":"INPUT&a1&13.3.16.2&0&com.baidu.input"})";
-        const auto logPkt = wrapBaiduPacket(
-            5, std::span<const uint8_t>(
-                   reinterpret_cast<const uint8_t *>(kRealtimeLog.data()),
-                   kRealtimeLog.size()));
+        const auto logPkt = wrapBaiduPacket(5, crypto::asBytes(kRealtimeLog));
         upState.queue.insert(upState.queue.end(), startPkt.begin(),
                              startPkt.end());
         upState.queue.insert(upState.queue.end(), logPkt.begin(), logPkt.end());
@@ -177,7 +179,7 @@ public:
 
         bool downAdded = false;
         bool upAdded = false;
-        auto removeGuard = makeScopeExit([&]() {
+        auto removeGuard = makeScopeExit([&] {
             if (downAdded) {
                 curl_multi_remove_handle(multi.get(), down.get());
             }
@@ -219,7 +221,7 @@ public:
         std::array<int16_t, kOpusFrameSamples> pcm{};
         std::vector<uint8_t> opusFrame;
 
-        auto flushBatch = [&]() {
+        auto flushBatch = [&] {
             if (batch.empty()) {
                 return;
             }
@@ -336,10 +338,9 @@ public:
             if (done) {
                 break;
             }
-            if (downDone) {
-                if (audioEof || !transportErr.empty() || !serverErr.empty()) {
-                    break;
-                }
+            if (downDone &&
+                (audioEof || !transportErr.empty() || !serverErr.empty())) {
+                break;
             }
             if (audioEof && Clock::now() >= finishDeadline) {
                 break;
@@ -396,7 +397,6 @@ private:
 
     const BaiduImeConfig &cfg_;
     uint64_t sessionId_ = 0;
-    PcmRingBuffer &audioBuffer_;
     const AsrEventCallback &callback_;
     std::stop_token st_;
     PcmFrameReader reader_;
@@ -470,8 +470,7 @@ std::vector<uint8_t> buildStartPacket(std::string_view sn,
         }
             .dump(2);
 
-    const auto rawSpan = std::span<const uint8_t>(
-        reinterpret_cast<const uint8_t *>(raw.data()), raw.size());
+    const auto rawSpan = crypto::asBytes(raw);
     const auto deflated = crypto::rawDeflateCompress(rawSpan, Z_BEST_COMPRESSION);
     const uint32_t crc = crypto::crc32Checksum(rawSpan);
 
@@ -519,37 +518,33 @@ void BaiduFrameParser::feed(std::span<const uint8_t> chunk,
             upd.done = true;
             updates.push_back(std::move(upd));
         } else if (typ != 244 && !body.empty()) {
-            try {
-                const auto v = nlohmann::json::parse(body);
-                if (v.is_object()) {
-                    ParsedFrameUpdate upd;
-                    if (auto rIt = v.find("result");
-                        rIt != v.end() && rIt->is_object()) {
-                        if (auto wIt = rIt->find("word");
-                            wIt != rIt->end() && wIt->is_array() &&
-                            !wIt->empty() && (*wIt)[0].is_string()) {
-                            upd.hasText = true;
-                            upd.text = (*wIt)[0].get<std::string>();
-                        }
-                    }
-                    const int64_t errNo = v.value("err_no", int64_t{0});
-                    if (errNo != 0) {
-                        upd.error = v.value("err_msg", "recognition failed");
-                        upd.done = true;
-                    }
-                    if (v.value("result_type", "") ==
-                        "TS_RESULT_TYPE_ONEBSET") {
-                        upd.done = true;
-                    }
-                    if (upd.hasText || upd.done || !upd.error.empty()) {
-                        updates.push_back(std::move(upd));
+            const auto v = nlohmann::json::parse(body, nullptr, false);
+            if (!v.is_discarded() && v.is_object()) {
+                ParsedFrameUpdate upd;
+                if (auto rIt = v.find("result");
+                    rIt != v.end() && rIt->is_object()) {
+                    if (auto wIt = rIt->find("word");
+                        wIt != rIt->end() && wIt->is_array() && !wIt->empty() &&
+                        (*wIt)[0].is_string()) {
+                        upd.hasText = true;
+                        upd.text = (*wIt)[0].get<std::string>();
                     }
                 }
-            } catch (...) {
-                // Ignore non-JSON frames.
+                const int64_t errNo = v.value("err_no", int64_t{0});
+                if (errNo != 0) {
+                    upd.error = v.value("err_msg", "recognition failed");
+                    upd.done = true;
+                }
+                if (v.value("result_type", "") == "TS_RESULT_TYPE_ONEBSET") {
+                    upd.done = true;
+                }
+                if (upd.hasText || upd.done || !upd.error.empty()) {
+                    updates.push_back(std::move(upd));
+                }
             }
         }
-        buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(4U + n));
+        buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(4) +
+                                     static_cast<std::ptrdiff_t>(n));
     }
 }
 

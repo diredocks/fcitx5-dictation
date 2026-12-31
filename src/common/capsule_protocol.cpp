@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace fcitx::dictation {
 
@@ -25,6 +28,10 @@ bool isValidEventKind(uint8_t raw) noexcept {
     return raw <= static_cast<uint8_t>(CapsuleEventKind::RequestCancel);
 }
 
+float sanitizeRms(float rms) noexcept {
+    return std::isfinite(rms) ? std::clamp(rms, 0.0f, 1.0f) : 0.0f;
+}
+
 } // namespace
 
 bool setFdNonBlocking(int fd, bool nonBlocking) noexcept {
@@ -32,8 +39,10 @@ bool setFdNonBlocking(int fd, bool nonBlocking) noexcept {
     if (flags < 0) {
         return false;
     }
-    const int next = nonBlocking ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
-    return ::fcntl(fd, F_SETFL, next) == 0;
+    const auto uflags = static_cast<unsigned int>(flags);
+    const auto mask = static_cast<unsigned int>(O_NONBLOCK);
+    const auto next = nonBlocking ? (uflags | mask) : (uflags & ~mask);
+    return ::fcntl(fd, F_SETFL, static_cast<int>(next)) == 0;
 }
 
 bool setFdCloexec(int fd, bool cloexec) noexcept {
@@ -41,13 +50,15 @@ bool setFdCloexec(int fd, bool cloexec) noexcept {
     if (flags < 0) {
         return false;
     }
-    const int next = cloexec ? (flags | FD_CLOEXEC) : (flags & ~FD_CLOEXEC);
-    return ::fcntl(fd, F_SETFD, next) == 0;
+    const auto uflags = static_cast<unsigned int>(flags);
+    const auto mask = static_cast<unsigned int>(FD_CLOEXEC);
+    const auto next = cloexec ? (uflags | mask) : (uflags & ~mask);
+    return ::fcntl(fd, F_SETFD, static_cast<int>(next)) == 0;
 }
 
 bool createDatagramSocketPair(UniqueFd &parentFd, UniqueFd &childFd) noexcept {
-    int fds[2] = {-1, -1};
-    if (::socketpair(AF_UNIX, SOCK_DGRAM, 0, fds) != 0) {
+    std::array<int, 2> fds{-1, -1};
+    if (::socketpair(AF_UNIX, SOCK_DGRAM, 0, fds.data()) != 0) {
         return false;
     }
     UniqueFd parent(fds[0]);
@@ -70,9 +81,7 @@ std::vector<uint8_t> encodeCapsuleCommand(const CapsuleCommand &cmd) {
     packet[2] = kProtocolVersion;
     packet[3] = static_cast<uint8_t>(cmd.kind);
 
-    const float clampedRms = std::clamp(cmd.rms, 0.0f, 1.0f);
-    uint32_t rmsBits = 0;
-    std::memcpy(&rmsBits, &clampedRms, sizeof(rmsBits));
+    const auto rmsBits = std::bit_cast<uint32_t>(sanitizeRms(cmd.rms));
     std::memcpy(packet.data() + 4, &rmsBits, sizeof(rmsBits));
 
     if (textLen > 0) {
@@ -95,8 +104,7 @@ std::optional<CapsuleCommand> decodeCapsuleCommand(
     cmd.kind = static_cast<CapsuleCommandKind>(packet[3]);
     uint32_t rmsBits = 0;
     std::memcpy(&rmsBits, packet.data() + 4, sizeof(rmsBits));
-    std::memcpy(&cmd.rms, &rmsBits, sizeof(cmd.rms));
-    cmd.rms = std::clamp(cmd.rms, 0.0f, 1.0f);
+    cmd.rms = sanitizeRms(std::bit_cast<float>(rmsBits));
 
     const std::size_t textLen =
         std::min(packet.size() - kCapsuleHeaderSize, kMaxCapsuleTextBytes);
@@ -116,7 +124,7 @@ bool sendCapsuleCommand(int fd, const CapsuleCommand &cmd) noexcept {
         const auto packet = encodeCapsuleCommand(cmd);
         const ssize_t sent =
             ::send(fd, packet.data(), packet.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
-        return sent == static_cast<ssize_t>(packet.size());
+        return std::cmp_equal(sent, packet.size());
     } catch (...) {
         return false;
     }
@@ -143,7 +151,7 @@ bool sendCapsuleEvent(int fd, CapsuleEvent ev) noexcept {
         kMagic0, kMagic1, kProtocolVersion, static_cast<uint8_t>(ev.kind)};
     const ssize_t sent =
         ::send(fd, packet.data(), packet.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
-    return sent == static_cast<ssize_t>(packet.size());
+    return std::cmp_equal(sent, packet.size());
 }
 
 std::optional<CapsuleEvent> recvCapsuleEvent(int fd) noexcept {
@@ -152,7 +160,7 @@ std::optional<CapsuleEvent> recvCapsuleEvent(int fd) noexcept {
     }
     std::array<uint8_t, kEventPacketSize> packet{};
     const ssize_t n = ::recv(fd, packet.data(), packet.size(), MSG_DONTWAIT);
-    if (n != static_cast<ssize_t>(kEventPacketSize)) {
+    if (!std::cmp_equal(n, kEventPacketSize)) {
         return std::nullopt;
     }
     if (packet[0] != kMagic0 || packet[1] != kMagic1 ||

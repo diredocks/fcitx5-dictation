@@ -25,12 +25,16 @@ public:
                 std::stop_token st)
         : cfg_(cfg),
           sessionId_(params.session_id),
-          audioBuffer_(audioBuffer),
           callback_(callback),
-          st_(st),
+          st_(std::move(st)),
           reader_(audioBuffer, cfg.leadSilenceFrames) {}
 
     ~IflySession() { ws_.closeGracefully(); }
+
+    IflySession(const IflySession &) = delete;
+    IflySession &operator=(const IflySession &) = delete;
+    IflySession(IflySession &&) = delete;
+    IflySession &operator=(IflySession &&) = delete;
 
     void run() {
         const std::string url =
@@ -208,7 +212,6 @@ private:
 
     const IflytekImeConfig &cfg_;
     uint64_t sessionId_ = 0;
-    PcmRingBuffer &audioBuffer_;
     const AsrEventCallback &callback_;
     std::stop_token st_;
     PcmFrameReader reader_;
@@ -239,21 +242,15 @@ std::string buildIflyAuthUrl(std::string_view scheme, std::string_view host,
     const std::string origin = "host: " + std::string(host) + "\ndate: " +
                                std::string(gmtDate) + "\nGET " +
                                std::string(path) + " HTTP/1.1";
-    const auto mac = crypto::hmacSha256(
-        std::span<const uint8_t>(
-            reinterpret_cast<const uint8_t *>(kApiSecret.data()),
-            kApiSecret.size()),
-        std::span<const uint8_t>(
-            reinterpret_cast<const uint8_t *>(origin.data()), origin.size()));
+    const auto mac =
+        crypto::hmacSha256(crypto::asBytes(kApiSecret), crypto::asBytes(origin));
     const std::string sig = crypto::base64Encode(mac);
     const std::string authOrigin =
         "api_key=\"" + std::string(kApiKey) +
         "\", algorithm=\"hmac-sha256\", headers=\"host date request-line\", "
         "signature=\"" +
         sig + "\"";
-    const std::string auth = crypto::base64Encode(std::span<const uint8_t>(
-        reinterpret_cast<const uint8_t *>(authOrigin.data()),
-        authOrigin.size()));
+    const std::string auth = crypto::base64Encode(crypto::asBytes(authOrigin));
 
     return std::string(scheme) + "://" + std::string(host) + std::string(path) +
            "?authorization=" + crypto::urlEncodeRfc3986(auth) +
@@ -348,14 +345,9 @@ bool IflyTranscriptState::applyJson(std::string_view jsonStr,
                         (*rgIt)[1].is_number_integer()) {
                         const int64_t a = (*rgIt)[0].get<int64_t>();
                         const int64_t b = (*rgIt)[1].get<int64_t>();
-                        for (auto it = segments_.begin();
-                             it != segments_.end();) {
-                            if (it->first >= a && it->first <= b) {
-                                it = segments_.erase(it);
-                            } else {
-                                ++it;
-                            }
-                        }
+                        std::erase_if(segments_, [a, b](const auto &kv) {
+                            return kv.first >= a && kv.first <= b;
+                        });
                     }
                 }
                 segments_[sn] = std::move(segText);

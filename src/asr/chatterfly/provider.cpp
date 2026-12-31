@@ -21,7 +21,7 @@ using Clock = std::chrono::steady_clock;
 
 std::string readEnvOrDefault(const char *name, std::string_view fallback) {
     if (const char *val = std::getenv(name); val && val[0] != '\0') {
-        return std::string(val);
+        return {val};
     }
     return std::string(fallback);
 }
@@ -34,12 +34,16 @@ public:
                       const AsrEventCallback &callback, std::stop_token st)
         : cfg_(cfg),
           sessionId_(params.session_id),
-          audioBuffer_(audioBuffer),
           callback_(callback),
-          st_(st),
+          st_(std::move(st)),
           reader_(audioBuffer, cfg.leadSilenceFrames) {}
 
     ~ChatterflySession() { ws_.closeGracefully(); }
+
+    ChatterflySession(const ChatterflySession &) = delete;
+    ChatterflySession &operator=(const ChatterflySession &) = delete;
+    ChatterflySession(ChatterflySession &&) = delete;
+    ChatterflySession &operator=(ChatterflySession &&) = delete;
 
     void run() {
         const std::string lang =
@@ -158,11 +162,9 @@ public:
                 if (st_.stop_requested()) {
                     return;
                 }
-                if (!transportError) {
+                if (!transportError && latestText.empty()) {
                     // Server error was already emitted or closed after text.
-                    if (latestText.empty()) {
-                        return;
-                    }
+                    return;
                 }
                 break;
             }
@@ -249,7 +251,6 @@ private:
 
     const ChatterflyConfig &cfg_;
     uint64_t sessionId_ = 0;
-    PcmRingBuffer &audioBuffer_;
     const AsrEventCallback &callback_;
     std::stop_token st_;
     PcmFrameReader reader_;
@@ -334,11 +335,8 @@ bool sealChatterflyConfig(std::string_view plainJson,
     crypto::randomBytes(key);
     crypto::randomBytes(iv);
 
-    const auto body = crypto::aes256CbcEncrypt(
-        key, iv,
-        std::span<const uint8_t>(
-            reinterpret_cast<const uint8_t *>(plainJson.data()),
-            plainJson.size()));
+    const auto body =
+        crypto::aes256CbcEncrypt(key, iv, crypto::asBytes(plainJson));
 
     std::vector<uint8_t> sec;
     if (!crypto::rsaOaepSha256Encrypt(pubKeyDer, key, sec, error)) {
@@ -357,13 +355,8 @@ bool parseChatterflyResponse(std::string_view jsonStr, std::string &outText,
     outIsFinal = false;
     outError.clear();
 
-    nlohmann::json v;
-    try {
-        v = nlohmann::json::parse(jsonStr);
-    } catch (...) {
-        return false;
-    }
-    if (!v.is_object()) {
+    const auto v = nlohmann::json::parse(jsonStr, nullptr, false);
+    if (v.is_discarded() || !v.is_object()) {
         return false;
     }
     if (auto errIt = v.find("error");

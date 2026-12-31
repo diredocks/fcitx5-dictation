@@ -16,8 +16,17 @@ namespace {
 constexpr int kFrameMs = 10;
 constexpr int kLevelEmitEveryFrames = 3; // 30ms
 
+struct PaSimpleDeleter {
+    void operator()(pa_simple *s) const noexcept { pa_simple_free(s); }
+};
+
+using UniquePaSimple = std::unique_ptr<pa_simple, PaSimpleDeleter>;
+
 class PulseSimpleBackend final : public AudioCaptureBackend {
 public:
+    explicit PulseSimpleBackend(UniquePaSimple stream)
+        : stream_(std::move(stream)) {}
+
     static std::unique_ptr<PulseSimpleBackend> open(std::string &error) {
         pa_sample_spec ss{};
         ss.format = PA_SAMPLE_S16LE;
@@ -33,24 +42,16 @@ public:
             PcmRingBuffer::kFrameSamples10ms * sizeof(int16_t));
 
         int paError = 0;
-        pa_simple *stream = pa_simple_new(
+        UniquePaSimple stream(pa_simple_new(
             nullptr, "Fcitx5 Dictation", PA_STREAM_RECORD, nullptr,
-            "Voice Input", &ss, nullptr, &attr, &paError);
+            "Voice Input", &ss, nullptr, &attr, &paError));
         if (!stream) {
             const char *msg = pa_strerror(paError);
             error = (msg && *msg) ? std::string(msg)
                                   : std::string("failed to open PulseAudio stream");
             return nullptr;
         }
-        return std::unique_ptr<PulseSimpleBackend>(
-            new PulseSimpleBackend(stream));
-    }
-
-    ~PulseSimpleBackend() override {
-        if (stream_) {
-            pa_simple_free(stream_);
-            stream_ = nullptr;
-        }
+        return std::make_unique<PulseSimpleBackend>(std::move(stream));
     }
 
     bool readFrame(std::span<int16_t> frame, std::string &error) override {
@@ -59,7 +60,7 @@ public:
             return false;
         }
         int paError = 0;
-        if (pa_simple_read(stream_, frame.data(),
+        if (pa_simple_read(stream_.get(), frame.data(),
                            frame.size() * sizeof(int16_t), &paError) < 0) {
             const char *msg = pa_strerror(paError);
             error = (msg && *msg) ? std::string(msg)
@@ -70,13 +71,12 @@ public:
     }
 
 private:
-    explicit PulseSimpleBackend(pa_simple *stream) : stream_(stream) {}
-    pa_simple *stream_ = nullptr;
+    UniquePaSimple stream_;
 };
 
 void reportError(const std::shared_ptr<PcmRingBuffer> &buffer,
                  const CaptureCallbacks &callbacks, uint64_t sessionId,
-                 std::stop_token st, std::string message) {
+                 const std::stop_token &st, std::string message) {
     if (buffer) {
         buffer->abort();
     }
@@ -85,11 +85,13 @@ void reportError(const std::shared_ptr<PcmRingBuffer> &buffer,
     }
 }
 
-void runCaptureLoop(uint64_t sessionId, std::shared_ptr<PcmRingBuffer> buffer,
-                    std::shared_ptr<std::atomic<int>> tailFrames,
+void runCaptureLoop(uint64_t sessionId,
+                    const std::shared_ptr<PcmRingBuffer> &buffer,
+                    const std::shared_ptr<std::atomic<int>> &tailFrames,
                     const AudioStreamFactory &factory,
                     const CaptureOptions &options,
-                    const CaptureCallbacks &callbacks, std::stop_token st) {
+                    const CaptureCallbacks &callbacks,
+                    const std::stop_token &st) {
     std::string error;
     auto backend = factory(error);
     if (!backend) {
@@ -171,16 +173,19 @@ void PulseCapture::start(uint64_t sessionId,
                          CaptureOptions options, CaptureCallbacks callbacks) {
     buffer_ = std::move(buffer);
     tailFrames_ = std::make_shared<std::atomic<int>>(-1);
+    auto onErrorCb = callbacks.onError;
     auto task = [sessionId, buf = buffer_, tail = tailFrames_,
-                 factory = factory_, options, callbacks](std::stop_token st) {
+                 factory = factory_, options,
+                 callbacks = std::move(callbacks)](std::stop_token st) {
         runCaptureLoop(sessionId, buf, tail, factory, options, callbacks, st);
     };
-    auto onError = [sessionId, buf = buffer_, callbacks](std::string err) {
+    auto onError = [sessionId, buf = buffer_,
+                    onErrorCb = std::move(onErrorCb)](std::string err) {
         if (buf) {
             buf->abort();
         }
-        if (callbacks.onError) {
-            callbacks.onError(sessionId, std::move(err));
+        if (onErrorCb) {
+            onErrorCb(sessionId, std::move(err));
         }
     };
     worker_.start(std::move(task), std::move(onError));

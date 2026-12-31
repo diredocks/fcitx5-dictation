@@ -6,23 +6,24 @@ bool CapsuleProxy::isAvailable() const noexcept {
     return socketFd_.valid();
 }
 
-bool CapsuleProxy::sendCommand(CapsuleCommandKind kind, const std::string &text,
+bool CapsuleProxy::sendCommand(CapsuleCommandKind kind, std::string_view text,
                                float rms) noexcept {
     if (!socketFd_.valid()) {
         return false;
     }
-    return sendCapsuleCommand(socketFd_.get(), CapsuleCommand{kind, rms, text});
+    return sendCapsuleCommand(socketFd_.get(),
+                              CapsuleCommand{kind, rms, std::string(text)});
 }
 
-void CapsuleProxy::updateListening(const std::string &text, float rms) {
+void CapsuleProxy::updateListening(std::string_view text, float rms) {
     sendCommand(CapsuleCommandKind::Listening, text, rms);
 }
 
-void CapsuleProxy::updateFinalizing(const std::string &text) {
+void CapsuleProxy::updateFinalizing(std::string_view text) {
     sendCommand(CapsuleCommandKind::Finalizing, text);
 }
 
-void CapsuleProxy::showError(const std::string &message) {
+void CapsuleProxy::showError(std::string_view message) {
     sendCommand(CapsuleCommandKind::Error, message);
 }
 

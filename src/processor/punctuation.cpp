@@ -1,6 +1,7 @@
 #include "processor/punctuation.h"
 
 #include <cstddef>
+#include <span>
 #include <vector>
 
 #include "common/utf8_utils.h"
@@ -133,7 +134,7 @@ std::vector<CodepointSpan> decodeAll(std::string_view text) {
 }
 
 std::string stripTrailing(std::string_view text,
-                          const std::vector<CodepointSpan> &cps) {
+                          std::span<const CodepointSpan> cps) {
     std::size_t probe = cps.size();
     while (probe > 0 && isWhitespace(cps[probe - 1].cp)) {
         --probe;
@@ -153,7 +154,7 @@ std::string stripTrailing(std::string_view text,
 }
 
 std::string stripAll(std::string_view text,
-                     const std::vector<CodepointSpan> &cps) {
+                     std::span<const CodepointSpan> cps) {
     std::string out;
     out.reserve(text.size());
     bool justSkippedPunct = false;
@@ -176,7 +177,7 @@ std::string stripAll(std::string_view text,
 }
 
 std::string replaceWithSpace(std::string_view text,
-                             const std::vector<CodepointSpan> &cps) {
+                             std::span<const CodepointSpan> cps) {
     std::string out;
     out.reserve(text.size());
     bool hasContent = false;
@@ -209,15 +210,16 @@ std::string processPunctuation(std::string_view text, PunctuationMode mode) {
     }
     const auto cps = decodeAll(text);
     switch (mode) {
+    case PunctuationMode::Smart:
+        return std::string(text);
     case PunctuationMode::StripTrailing:
         return stripTrailing(text, cps);
     case PunctuationMode::StripAll:
         return stripAll(text, cps);
     case PunctuationMode::ReplaceWithSpace:
         return replaceWithSpace(text, cps);
-    default:
-        return std::string(text);
     }
+    return std::string(text);
 }
 
 } // namespace fcitx::dictation

@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstring>
-#include <limits>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -94,15 +94,15 @@ std::vector<uint8_t> encodeTtEncrypt(std::span<const uint8_t> gzipBytes,
     if (salt.empty()) {
         crypto::randomBytes(actualSalt);
     } else if (salt.size() == 32) {
-        std::copy(salt.begin(), salt.end(), actualSalt.begin());
+        std::ranges::copy(salt, actualSalt.begin());
     } else {
         throw std::invalid_argument("ttEncrypt salt must be exactly 32 bytes");
     }
 
     const auto saltHash = crypto::sha512(actualSalt);
     std::array<uint8_t, 128> keyMat{};
-    std::copy(saltHash.begin(), saltHash.end(), keyMat.begin());
-    std::copy(kTtConst.begin(), kTtConst.end(), keyMat.begin() + 64);
+    std::ranges::copy(saltHash, keyMat.begin());
+    std::ranges::copy(kTtConst, keyMat.begin() + 64);
     const auto derived = crypto::sha512(keyMat);
 
     const auto payloadHash = crypto::sha512(gzipBytes);
@@ -143,20 +143,10 @@ bool isValidDeviceId(std::string_view id) noexcept {
     if (id.empty() || id == "0") {
         return false;
     }
-    uint64_t val = 0;
-    constexpr uint64_t kMaxInt64 =
-        static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
-    for (char ch : id) {
-        if (!std::isdigit(static_cast<unsigned char>(ch))) {
-            return false;
-        }
-        const uint64_t digit = static_cast<uint64_t>(ch - '0');
-        if (val > (kMaxInt64 - digit) / 10) {
-            return false;
-        }
-        val = val * 10 + digit;
-    }
-    return val > 0;
+    int64_t val = 0;
+    const auto [ptr, ec] =
+        std::from_chars(id.data(), id.data() + id.size(), val);
+    return ec == std::errc{} && ptr == id.data() + id.size() && val > 0;
 }
 
 std::string generateRandomHex(std::size_t numBytes) {
@@ -201,8 +191,7 @@ bool registerDeviceHttp(const DeviceIdentity &state, const DoubaoImeConfig &cfg,
 
     std::vector<uint8_t> encrypted;
     try {
-        encrypted = encodeTtEncrypt(gzipCompress(std::span<const uint8_t>(
-            reinterpret_cast<const uint8_t *>(rawJson.data()), rawJson.size())));
+        encrypted = encodeTtEncrypt(gzipCompress(crypto::asBytes(rawJson)));
     } catch (const std::exception &e) {
         error = std::string("ttEncrypt failed: ") + e.what();
         return false;

@@ -32,6 +32,9 @@ public:
     int release() noexcept { return std::exchange(fd_, -1); }
 
     void reset(int fd = -1) noexcept {
+        if (fd_ == fd) {
+            return;
+        }
         if (fd_ >= 0) {
             ::close(fd_);
         }
@@ -46,7 +49,7 @@ private:
 template <typename Fn>
 class ScopeExit {
 public:
-    explicit ScopeExit(Fn &&fn) noexcept(std::is_nothrow_move_constructible_v<Fn>)
+    explicit ScopeExit(Fn fn) noexcept(std::is_nothrow_move_constructible_v<Fn>)
         : fn_(std::move(fn)) {}
     ~ScopeExit() noexcept {
         if (active_) {
@@ -60,6 +63,7 @@ public:
     ScopeExit(ScopeExit &&other) noexcept(
         std::is_nothrow_move_constructible_v<Fn>)
         : fn_(std::move(other.fn_)), active_(std::exchange(other.active_, false)) {}
+    ScopeExit &operator=(ScopeExit &&) = delete;
 
     void dismiss() noexcept { active_ = false; }
 

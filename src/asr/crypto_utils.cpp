@@ -1,8 +1,9 @@
 #include "asr/crypto_utils.h"
 
 #include <chrono>
-#include <cstdio>
 #include <ctime>
+#include <format>
+#include <memory>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
@@ -44,28 +45,45 @@ std::array<uint8_t, N> hmacImpl(std::span<const uint8_t> key,
     return out;
 }
 
+struct EvpCipherCtxDeleter {
+    void operator()(EVP_CIPHER_CTX *ctx) const noexcept {
+        EVP_CIPHER_CTX_free(ctx);
+    }
+};
+
+struct EvpPkeyDeleter {
+    void operator()(EVP_PKEY *pkey) const noexcept { EVP_PKEY_free(pkey); }
+};
+
+struct EvpPkeyCtxDeleter {
+    void operator()(EVP_PKEY_CTX *ctx) const noexcept { EVP_PKEY_CTX_free(ctx); }
+};
+
+using UniqueEvpCipherCtx = std::unique_ptr<EVP_CIPHER_CTX, EvpCipherCtxDeleter>;
+using UniqueEvpPkey = std::unique_ptr<EVP_PKEY, EvpPkeyDeleter>;
+using UniqueEvpPkeyCtx = std::unique_ptr<EVP_PKEY_CTX, EvpPkeyCtxDeleter>;
+
 std::vector<uint8_t> aesEncryptImpl(const EVP_CIPHER *cipher,
                                     const uint8_t *key, const uint8_t *iv,
                                     std::span<const uint8_t> plain) {
-    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    UniqueEvpCipherCtx ctx(EVP_CIPHER_CTX_new());
     if (!ctx) {
         throw std::runtime_error("EVP_CIPHER_CTX_new failed");
     }
-    auto guard = makeScopeExit([ctx]() { EVP_CIPHER_CTX_free(ctx); });
 
-    if (EVP_EncryptInit_ex(ctx, cipher, nullptr, key, iv) != 1) {
+    if (EVP_EncryptInit_ex(ctx.get(), cipher, nullptr, key, iv) != 1) {
         throw std::runtime_error("EVP_EncryptInit_ex failed");
     }
 
     std::vector<uint8_t> out(plain.size() + 16);
     int n1 = 0;
     int n2 = 0;
-    if (EVP_EncryptUpdate(ctx, out.data(), &n1, plain.data(),
+    if (EVP_EncryptUpdate(ctx.get(), out.data(), &n1, plain.data(),
                           static_cast<int>(plain.size())) != 1 ||
-        EVP_EncryptFinal_ex(ctx, out.data() + n1, &n2) != 1) {
+        EVP_EncryptFinal_ex(ctx.get(), out.data() + n1, &n2) != 1) {
         throw std::runtime_error("AES encryption failed");
     }
-    out.resize(static_cast<std::size_t>(n1 + n2));
+    out.resize(static_cast<std::size_t>(n1) + static_cast<std::size_t>(n2));
     return out;
 }
 
@@ -76,7 +94,7 @@ std::vector<uint8_t> deflateImpl(std::span<const uint8_t> input, int level,
                      Z_DEFAULT_STRATEGY) != Z_OK) {
         throw std::runtime_error("zlib deflateInit2 failed");
     }
-    auto guard = makeScopeExit([&zs]() { deflateEnd(&zs); });
+    auto guard = makeScopeExit([&zs] { deflateEnd(&zs); });
 
     gz_header hdr{};
     if (zeroGzipMtime) {
@@ -86,8 +104,7 @@ std::vector<uint8_t> deflateImpl(std::span<const uint8_t> input, int level,
         }
     }
 
-    zs.next_in =
-        const_cast<Bytef *>(reinterpret_cast<const Bytef *>(input.data()));
+    zs.next_in = const_cast<Bytef *>(input.data());
     zs.avail_in = static_cast<uInt>(input.size());
 
     std::vector<uint8_t> out;
@@ -121,20 +138,20 @@ int64_t currentEpochMs() {
 }
 
 std::string formatHttpGmtDate(int64_t epochSec) {
-    static constexpr const char *kDays[] = {"Sun", "Mon", "Tue", "Wed",
-                                            "Thu", "Fri", "Sat"};
-    static constexpr const char *kMonths[] = {"Jan", "Feb", "Mar", "Apr",
-                                              "May", "Jun", "Jul", "Aug",
-                                              "Sep", "Oct", "Nov", "Dec"};
-    const std::time_t t = static_cast<std::time_t>(epochSec);
+    constexpr std::array<std::string_view, 7> kDays = {
+        "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    constexpr std::array<std::string_view, 12> kMonths = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const auto t = static_cast<std::time_t>(epochSec);
     std::tm utc{};
     gmtime_r(&t, &utc);
 
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), "%s, %02d %s %04d %02d:%02d:%02d GMT",
-                  kDays[utc.tm_wday], utc.tm_mday, kMonths[utc.tm_mon],
-                  utc.tm_year + 1900, utc.tm_hour, utc.tm_min, utc.tm_sec);
-    return std::string(buf);
+    return std::format("{}, {:02d} {} {:04d} {:02d}:{:02d}:{:02d} GMT",
+                       kDays[static_cast<std::size_t>(utc.tm_wday)],
+                       utc.tm_mday,
+                       kMonths[static_cast<std::size_t>(utc.tm_mon)],
+                       utc.tm_year + 1900, utc.tm_hour, utc.tm_min, utc.tm_sec);
 }
 
 std::string currentHttpGmtDate() {
@@ -154,22 +171,24 @@ void randomBytes(std::span<uint8_t> out) {
 std::string generateUuidV4() {
     std::array<uint8_t, 16> b{};
     randomBytes(b);
-    b[6] = static_cast<uint8_t>((b[6] & 0x0F) | 0x40);
-    b[8] = static_cast<uint8_t>((b[8] & 0x3F) | 0x80);
-    char out[37];
-    std::snprintf(
-        out, sizeof(out),
-        "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+    b[6] = static_cast<uint8_t>((static_cast<unsigned int>(b[6]) & 0x0Fu) |
+                                0x40u);
+    b[8] = static_cast<uint8_t>((static_cast<unsigned int>(b[8]) & 0x3Fu) |
+                                0x80u);
+    return std::format(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-"
+        "{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
         b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10],
         b[11], b[12], b[13], b[14], b[15]);
-    return std::string(out);
 }
 
 std::string generateUuidV4Compact(bool uppercase) {
     std::array<uint8_t, 16> b{};
     randomBytes(b);
-    b[6] = static_cast<uint8_t>((b[6] & 0x0F) | 0x40);
-    b[8] = static_cast<uint8_t>((b[8] & 0x3F) | 0x80);
+    b[6] = static_cast<uint8_t>((static_cast<unsigned int>(b[6]) & 0x0Fu) |
+                                0x40u);
+    b[8] = static_cast<uint8_t>((static_cast<unsigned int>(b[8]) & 0x3Fu) |
+                                0x80u);
     return hexEncode(b, uppercase);
 }
 
@@ -199,12 +218,14 @@ std::string generateRandomLowerAscii(std::size_t length) {
 }
 
 std::string hexEncode(std::span<const uint8_t> data, bool uppercase) {
-    const char *digits = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
+    const std::string_view digits =
+        uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
     std::string out;
     out.reserve(data.size() * 2);
     for (uint8_t b : data) {
-        out.push_back(digits[(b >> 4) & 0x0F]);
-        out.push_back(digits[b & 0x0F]);
+        const auto ub = static_cast<unsigned int>(b);
+        out.push_back(digits[(ub >> 4u) & 0x0Fu]);
+        out.push_back(digits[ub & 0x0Fu]);
     }
     return out;
 }
@@ -224,7 +245,7 @@ std::string base64Encode(std::span<const uint8_t> data) {
 }
 
 std::string urlEncodeRfc3986(std::string_view input) {
-    static constexpr char kHex[] = "0123456789ABCDEF";
+    constexpr std::string_view kHex = "0123456789ABCDEF";
     std::string out;
     out.reserve(input.size() + 8);
     for (char ch : input) {
@@ -232,9 +253,10 @@ std::string urlEncodeRfc3986(std::string_view input) {
         if (isUnreservedRfc3986(b)) {
             out.push_back(ch);
         } else {
+            const auto ub = static_cast<unsigned int>(b);
             out.push_back('%');
-            out.push_back(kHex[(b >> 4) & 0x0F]);
-            out.push_back(kHex[b & 0x0F]);
+            out.push_back(kHex[(ub >> 4u) & 0x0Fu]);
+            out.push_back(kHex[ub & 0x0Fu]);
         }
     }
     return out;
@@ -283,14 +305,13 @@ bool aes256EcbDecrypt(std::span<const uint8_t, 32> key,
                       std::span<const uint8_t> cipher,
                       std::vector<uint8_t> &out, std::string &error) {
     out.clear();
-    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    UniqueEvpCipherCtx ctx(EVP_CIPHER_CTX_new());
     if (!ctx) {
         error = "EVP_CIPHER_CTX_new failed";
         return false;
     }
-    auto guard = makeScopeExit([ctx]() { EVP_CIPHER_CTX_free(ctx); });
 
-    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_ecb(), nullptr, key.data(),
+    if (EVP_DecryptInit_ex(ctx.get(), EVP_aes_256_ecb(), nullptr, key.data(),
                            nullptr) != 1) {
         error = "EVP_DecryptInit_ex failed";
         return false;
@@ -299,14 +320,14 @@ bool aes256EcbDecrypt(std::span<const uint8_t, 32> key,
     out.resize(cipher.size() + 16);
     int n1 = 0;
     int n2 = 0;
-    if (EVP_DecryptUpdate(ctx, out.data(), &n1, cipher.data(),
+    if (EVP_DecryptUpdate(ctx.get(), out.data(), &n1, cipher.data(),
                           static_cast<int>(cipher.size())) != 1 ||
-        EVP_DecryptFinal_ex(ctx, out.data() + n1, &n2) != 1) {
+        EVP_DecryptFinal_ex(ctx.get(), out.data() + n1, &n2) != 1) {
         out.clear();
         error = "AES-256-ECB decryption failed";
         return false;
     }
-    out.resize(static_cast<std::size_t>(n1 + n2));
+    out.resize(static_cast<std::size_t>(n1) + static_cast<std::size_t>(n2));
     return true;
 }
 
@@ -315,36 +336,35 @@ bool rsaOaepSha256Encrypt(std::span<const uint8_t> derSpki,
                           std::vector<uint8_t> &out, std::string &error) {
     out.clear();
     const unsigned char *p = derSpki.data();
-    EVP_PKEY *pkey = d2i_PUBKEY(nullptr, &p, static_cast<long>(derSpki.size()));
+    UniqueEvpPkey pkey(
+        d2i_PUBKEY(nullptr, &p, static_cast<long>(derSpki.size())));
     if (!pkey) {
         error = "Failed to parse DER SubjectPublicKeyInfo";
         return false;
     }
-    auto pkeyGuard = makeScopeExit([pkey]() { EVP_PKEY_free(pkey); });
 
-    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(pkey, nullptr);
+    UniqueEvpPkeyCtx ctx(EVP_PKEY_CTX_new(pkey.get(), nullptr));
     if (!ctx) {
         error = "EVP_PKEY_CTX_new failed";
         return false;
     }
-    auto ctxGuard = makeScopeExit([ctx]() { EVP_PKEY_CTX_free(ctx); });
 
-    if (EVP_PKEY_encrypt_init(ctx) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_oaep_md(ctx, EVP_sha256()) <= 0 ||
-        EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, EVP_sha256()) <= 0) {
+    if (EVP_PKEY_encrypt_init(ctx.get()) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_padding(ctx.get(), RSA_PKCS1_OAEP_PADDING) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_oaep_md(ctx.get(), EVP_sha256()) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_mgf1_md(ctx.get(), EVP_sha256()) <= 0) {
         error = "Failed to configure RSA-OAEP-SHA256";
         return false;
     }
 
     std::size_t outLen = 0;
-    if (EVP_PKEY_encrypt(ctx, nullptr, &outLen, plain.data(), plain.size()) <=
-        0) {
+    if (EVP_PKEY_encrypt(ctx.get(), nullptr, &outLen, plain.data(),
+                         plain.size()) <= 0) {
         error = "RSA-OAEP-SHA256 size query failed";
         return false;
     }
     out.resize(outLen);
-    if (EVP_PKEY_encrypt(ctx, out.data(), &outLen, plain.data(),
+    if (EVP_PKEY_encrypt(ctx.get(), out.data(), &outLen, plain.data(),
                          plain.size()) <= 0) {
         out.clear();
         error = "RSA-OAEP-SHA256 encryption failed";

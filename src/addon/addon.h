@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <fcitx-utils/event.h>
@@ -20,7 +21,6 @@
 #include "addon/hotkey_tracker.h"
 #include "asr/asr_provider.h"
 #include "audio/pulse_capture.h"
-#include "audio/rms.h"
 #include "common/async_worker.h"
 #include "common/ring_buffer.h"
 
@@ -52,6 +52,8 @@ public:
 
     DictationAddon(const DictationAddon &) = delete;
     DictationAddon &operator=(const DictationAddon &) = delete;
+    DictationAddon(DictationAddon &&) = delete;
+    DictationAddon &operator=(DictationAddon &&) = delete;
 
     void reloadConfig() override;
     void save() override;
@@ -78,10 +80,10 @@ private:
     void cancelRecording();
     void cancelIfActive(fcitx::InputContext *ic);
     void finishSession(std::string commitText);
-    void failSession(const std::string &errorText);
+    void failSession(std::string_view errorText);
     fcitx::InputContext *resetSessionState(bool cancelCapture);
 
-    void postWorkerEvent(WorkerEvent event);
+    void postWorkerEvent(std::weak_ptr<bool> weakAlive, WorkerEvent event);
     void handleWorkerEvent(const WorkerEvent &event);
 
     void updateUI(fcitx::InputContext *ic);

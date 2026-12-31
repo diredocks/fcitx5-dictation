@@ -31,25 +31,21 @@ struct CurlMultiDeleter {
 using UniqueCurlMulti = std::unique_ptr<CURLM, CurlMultiDeleter>;
 UniqueCurlMulti makeCurlMulti();
 
+struct CurlSlistDeleter {
+    void operator()(curl_slist *list) const noexcept;
+};
+
 /// Move-only RAII wrapper for curl_slist HTTP headers.
 class CurlHeaderList {
 public:
-    CurlHeaderList() noexcept = default;
-    ~CurlHeaderList() noexcept;
-
-    CurlHeaderList(const CurlHeaderList &) = delete;
-    CurlHeaderList &operator=(const CurlHeaderList &) = delete;
-    CurlHeaderList(CurlHeaderList &&other) noexcept;
-    CurlHeaderList &operator=(CurlHeaderList &&other) noexcept;
-
     void append(std::string_view header);
     /// Appends "Name;" so libcurl sends the header with an empty value rather
     /// than stripping it.
     void appendEmpty(std::string_view name);
-    curl_slist *get() const noexcept { return head_; }
+    curl_slist *get() const noexcept { return head_.get(); }
 
 private:
-    curl_slist *head_ = nullptr;
+    std::unique_ptr<curl_slist, CurlSlistDeleter> head_;
 };
 
 struct CurlCommonConfig {
@@ -109,7 +105,7 @@ public:
     enum class FrameType { Binary, Text };
     enum class RecvStatus { Message, Again, Closed, Error };
 
-    bool connect(const std::string &url, const CurlHeaderList &headers,
+    bool connect(std::string_view url, const CurlHeaderList &headers,
                  const CurlCommonConfig &config, long handshakeTimeoutMs,
                  std::stop_token st, std::string &error);
     bool waitSocket(short events, int timeoutMs) const;

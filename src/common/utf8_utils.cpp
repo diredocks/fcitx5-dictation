@@ -12,7 +12,7 @@ std::size_t validCodepointLen(std::string_view data, std::size_t pos) noexcept {
     if (pos >= data.size()) {
         return 0;
     }
-    const uint8_t b0 = static_cast<uint8_t>(data[pos]);
+    const auto b0 = static_cast<uint8_t>(data[pos]);
     if (b0 <= 0x7F) {
         return 1;
     }
@@ -27,7 +27,7 @@ std::size_t validCodepointLen(std::string_view data, std::size_t pos) noexcept {
         if (!isCont(pos + 1) || !isCont(pos + 2)) {
             return 0;
         }
-        const uint8_t b1 = static_cast<uint8_t>(data[pos + 1]);
+        const auto b1 = static_cast<uint8_t>(data[pos + 1]);
         if (b0 == 0xE0 && b1 < 0xA0) return 0; // overlong
         if (b0 == 0xED && b1 >= 0xA0) return 0; // UTF-16 surrogate
         return 3;
@@ -36,7 +36,7 @@ std::size_t validCodepointLen(std::string_view data, std::size_t pos) noexcept {
         if (!isCont(pos + 1) || !isCont(pos + 2) || !isCont(pos + 3)) {
             return 0;
         }
-        const uint8_t b1 = static_cast<uint8_t>(data[pos + 1]);
+        const auto b1 = static_cast<uint8_t>(data[pos + 1]);
         if (b0 == 0xF0 && b1 < 0x90) return 0; // overlong
         if (b0 == 0xF4 && b1 >= 0x90) return 0; // > U+10FFFF
         return 4;
@@ -90,7 +90,7 @@ std::size_t clampUtf8Boundary(std::string_view text,
 }
 
 std::string truncateUtf8Tail(std::string_view text, std::size_t maxChars) {
-    const std::string clean = sanitizeUtf8(text);
+    std::string clean = sanitizeUtf8(text);
     if (maxChars == 0) {
         return clean.empty() ? std::string{} : std::string("...");
     }
@@ -135,8 +135,9 @@ std::size_t decodeUtf8(std::string_view text, std::size_t pos,
         out = ((b(0) & 0x07u) << 18) | ((b(1) & 0x3Fu) << 12) |
               ((b(2) & 0x3Fu) << 6) | (b(3) & 0x3Fu);
         return 4;
+    default:
+        return 0;
     }
-    return 0;
 }
 
 } // namespace fcitx::dictation

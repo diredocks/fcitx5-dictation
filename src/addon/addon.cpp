@@ -63,7 +63,7 @@ void fillSurroundingText(fcitx::InputContext *ic, AsrSessionParams &params) {
 }
 
 std::string formatClassicAux(SessionPhase phase, bool hasPreedit,
-                             const std::string &partialText) {
+                             std::string_view partialText) {
     if (!hasPreedit && !partialText.empty()) {
         return _("Composing: {}",
                  truncateUtf8Tail(partialText, kMaxAuxPreviewChars));
@@ -129,7 +129,6 @@ DictationAddon::DictationAddon(fcitx::Instance *instance,
 }
 
 DictationAddon::~DictationAddon() {
-    aliveToken_.reset();
     finalizeTimer_.reset();
     capsuleProxy_.hide();
     capture_.cancel();
@@ -138,6 +137,8 @@ DictationAddon::~DictationAddon() {
         activeProvider_.reset();
     }
     activeBuffer_.reset();
+    reaper_.shutdown();
+    aliveToken_.reset();
     dispatcher_.detach();
 }
 
@@ -230,20 +231,26 @@ void DictationAddon::startRecording(fcitx::InputContext *ic) {
     captureOpts.silenceAutoStop = config_.silenceDetection->enabled.value();
     captureOpts.silenceDurationMs = config_.silenceDetection->durationMs.value();
 
+    std::weak_ptr<bool> weakAlive = aliveToken_;
+
     CaptureCallbacks captureCbs;
-    captureCbs.onLevel = [this](uint64_t sid, float rms) {
-        postWorkerEvent(WorkerEvent{sid, WorkerEventKind::Level, {}, rms});
+    captureCbs.onLevel = [this, weakAlive](uint64_t sid, float rms) {
+        postWorkerEvent(weakAlive,
+                        WorkerEvent{sid, WorkerEventKind::Level, {}, rms});
     };
-    captureCbs.onSilenceTimeout = [this](uint64_t sid) {
+    captureCbs.onSilenceTimeout = [this, weakAlive](uint64_t sid) {
         postWorkerEvent(
+            weakAlive,
             WorkerEvent{sid, WorkerEventKind::SilenceTimeout, {}, 0.0f});
     };
-    captureCbs.onStopped = [this](uint64_t sid) {
+    captureCbs.onStopped = [this, weakAlive](uint64_t sid) {
         postWorkerEvent(
+            weakAlive,
             WorkerEvent{sid, WorkerEventKind::CaptureStopped, {}, 0.0f});
     };
-    captureCbs.onError = [this](uint64_t sid, std::string err) {
+    captureCbs.onError = [this, weakAlive](uint64_t sid, std::string err) {
         postWorkerEvent(
+            weakAlive,
             WorkerEvent{sid, WorkerEventKind::Error, std::move(err), 0.0f});
     };
 
@@ -258,11 +265,13 @@ void DictationAddon::startRecording(fcitx::InputContext *ic) {
 
     activeProvider_ = asrFactory_(config_.engine.value(), reaper_);
     if (activeProvider_) {
-        activeProvider_->start(params, activeBuffer_, [this](AsrEvent ev) {
-            postWorkerEvent(WorkerEvent{
-                ev.session_id, toWorkerEventKind(ev.kind), std::move(ev.text),
-                0.0f});
-        });
+        activeProvider_->start(
+            params, activeBuffer_, [this, weakAlive](AsrEvent ev) {
+                postWorkerEvent(
+                    weakAlive,
+                    WorkerEvent{ev.session_id, toWorkerEventKind(ev.kind),
+                                std::move(ev.text), 0.0f});
+            });
     }
 
     updateUI(ic);
@@ -351,7 +360,7 @@ void DictationAddon::finishSession(std::string commitText) {
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }
 
-void DictationAddon::failSession(const std::string &errorText) {
+void DictationAddon::failSession(std::string_view errorText) {
     auto *ic = resetSessionState(true);
     clearUI(ic);
     if (useCapsuleUI()) {
@@ -362,18 +371,20 @@ void DictationAddon::failSession(const std::string &errorText) {
     if (auto *notif = notifications()) {
         notif->call<fcitx::INotifications::showTip>(
             "fcitx5-dictation-error", "fcitx5-dictation", "dialog-error",
-            _("Voice Dictation"), _("Voice input error: {}", errorText), 5000);
+            _("Voice Dictation"),
+            _("Voice input error: {}", std::string(errorText)), 5000);
     }
 }
 
-void DictationAddon::postWorkerEvent(WorkerEvent event) {
-    std::weak_ptr<bool> weakAlive = aliveToken_;
-    dispatcher_.schedule([this, weakAlive, ev = std::move(event)]() {
-        if (weakAlive.expired()) {
-            return;
-        }
-        handleWorkerEvent(ev);
-    });
+void DictationAddon::postWorkerEvent(std::weak_ptr<bool> weakAlive,
+                                     WorkerEvent event) {
+    dispatcher_.schedule(
+        [this, weakAlive = std::move(weakAlive), ev = std::move(event)] {
+            if (weakAlive.expired()) {
+                return;
+            }
+            handleWorkerEvent(ev);
+        });
 }
 
 void DictationAddon::handleWorkerEvent(const WorkerEvent &ev) {
