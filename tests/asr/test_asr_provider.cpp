@@ -8,8 +8,11 @@ using namespace fcitx::dictation;
 TEST_CASE("createAsrProvider returns live provider instances",
           "[asr][provider]") {
     ThreadReaper reaper;
-    auto doubao = createAsrProvider(AsrEngine::DoubaoIme, reaper);
-    REQUIRE(doubao != nullptr);
-    auto agy = createAsrProvider(AsrEngine::AgyCli, reaper);
-    REQUIRE(agy != nullptr);
+    for (AsrEngine engine : {AsrEngine::DoubaoIme, AsrEngine::WeType,
+                             AsrEngine::QwenIme, AsrEngine::BaiduIme,
+                             AsrEngine::SogouIme, AsrEngine::IflytekIme,
+                             AsrEngine::Chatterfly, AsrEngine::AgyCli}) {
+        auto provider = createAsrProvider(engine, reaper);
+        REQUIRE(provider != nullptr);
+    }
 }

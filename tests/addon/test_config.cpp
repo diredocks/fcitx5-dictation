@@ -51,4 +51,19 @@ TEST_CASE("DictationConfig round-trips via INI and emits tooltips",
     CHECK_FALSE(silenceTooltip->empty());
     REQUIRE(agyTooltip != nullptr);
     CHECK_FALSE(agyTooltip->empty());
+
+    for (AsrEngine engine :
+         {AsrEngine::DoubaoIme, AsrEngine::WeType, AsrEngine::QwenIme,
+          AsrEngine::BaiduIme, AsrEngine::SogouIme, AsrEngine::IflytekIme,
+          AsrEngine::Chatterfly, AsrEngine::AgyCli}) {
+        DictationConfig c;
+        c.engine.setValue(engine);
+        const auto p = cfgDir.path() /
+                       ("engine_" + std::to_string(static_cast<int>(engine)) +
+                        ".conf");
+        REQUIRE(fcitx::safeSaveAsIni(c, p.string()));
+        DictationConfig cLoaded;
+        fcitx::readAsIni(cLoaded, p.string());
+        CHECK(cLoaded.engine.value() == engine);
+    }
 }

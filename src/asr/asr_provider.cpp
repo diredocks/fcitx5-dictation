@@ -48,6 +48,18 @@ std::unique_ptr<AsrProvider> createAsrProvider(AsrEngine engine,
     switch (engine) {
     case AsrEngine::DoubaoIme:
         return createDoubaoImeProvider(reaper);
+    case AsrEngine::WeType:
+        return createWeTypeProvider(reaper);
+    case AsrEngine::QwenIme:
+        return createQwenImeProvider(reaper);
+    case AsrEngine::BaiduIme:
+        return createBaiduImeProvider(reaper);
+    case AsrEngine::SogouIme:
+        return createSogouImeProvider(reaper);
+    case AsrEngine::IflytekIme:
+        return createIflytekImeProvider(reaper);
+    case AsrEngine::Chatterfly:
+        return createChatterflyProvider(reaper);
     case AsrEngine::AgyCli:
         return createAgyCliProvider(reaper);
     }

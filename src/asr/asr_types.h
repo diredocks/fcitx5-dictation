@@ -8,6 +8,12 @@ namespace fcitx::dictation {
 
 enum class AsrEngine {
     DoubaoIme,
+    WeType,
+    QwenIme,
+    BaiduIme,
+    SogouIme,
+    IflytekIme,
+    Chatterfly,
     AgyCli,
 };
 

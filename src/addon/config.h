@@ -14,8 +14,10 @@
 
 namespace fcitx::dictation {
 
-FCITX_CONFIG_ENUM_NAME_WITH_I18N(AsrEngine, N_("Doubao IME"),
-                                 N_("Antigravity CLI"));
+FCITX_CONFIG_ENUM_NAME_WITH_I18N(AsrEngine, N_("Doubao IME"), N_("WeType"),
+                                 N_("Qwen IME"), N_("Baidu IME"),
+                                 N_("Sogou IME"), N_("iFlytek IME"),
+                                 N_("Chatterfly"), N_("Antigravity CLI"));
 
 enum class UiTheme { Classic, Capsule };
 FCITX_CONFIG_ENUM_NAME_WITH_I18N(UiTheme, N_("Classic"), N_("Capsule"));

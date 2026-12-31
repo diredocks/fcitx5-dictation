@@ -9,6 +9,24 @@ msgstr ""
 msgid "Doubao IME"
 msgstr "豆包输入法"
 
+msgid "WeType"
+msgstr "微信输入法"
+
+msgid "Qwen IME"
+msgstr "千问输入法"
+
+msgid "Baidu IME"
+msgstr "百度输入法"
+
+msgid "Sogou IME"
+msgstr "搜狗输入法"
+
+msgid "iFlytek IME"
+msgstr "讯飞输入法"
+
+msgid "Chatterfly"
+msgstr "Chatterfly"
+
 msgid "Antigravity CLI"
 msgstr "Antigravity CLI"
 
