@@ -371,7 +371,7 @@ void DictationAddon::failSession(std::string_view errorText) {
     if (auto *notif = notifications()) {
         notif->call<fcitx::INotifications::showTip>(
             "fcitx5-dictation-error", "fcitx5-dictation", "dialog-error",
-            _("Voice Dictation"),
+            _("Dictation"),
             _("Voice input error: {}", std::string(errorText)), 5000);
     }
 }

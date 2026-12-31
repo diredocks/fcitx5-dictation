@@ -75,7 +75,7 @@
             '';
 
             meta = with pkgs.lib; {
-              description = "Voice dictation addon for Fcitx5";
+              description = "A lightweight voice input addon for fcitx5";
               license = licenses.lgpl21Plus;
               platforms = platforms.linux;
             };

@@ -20,7 +20,7 @@ A lightweight voice input addon for fcitx5
 
 ## Usage
 
-Configure in `fcitx5-configtool` -> Addons -> **Voice Dictation**. Stored at `$XDG_CONFIG_HOME/fcitx5/conf/dictation.conf`.
+Configure in `fcitx5-configtool` -> Addons -> **Dictation**. Stored at `$XDG_CONFIG_HOME/fcitx5/conf/dictation.conf`.
 
 ### Shortcuts
 
