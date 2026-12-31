@@ -73,9 +73,17 @@ fcitx5-remote -e
 
 Then toggle the Fcitx5 virtual keyboard off and on in KDE System Settings to reload.
 
+## Linting
+
+Static analysis is configured in `.clang-tidy` using `compile_commands.json` (`CMAKE_EXPORT_COMPILE_COMMANDS=ON`).
+
+```bash
+run-clang-tidy -p build -quiet -warnings-as-errors='*' '^.*/src/.*\.cpp$'
+```
+
 ## Conventions
 
-- C++20, zero warnings under `-Wall -Wextra -Wpedantic`.
+- C++20, zero warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Woverloaded-virtual -Wdouble-promotion` and `.clang-tidy`.
 - Keep `libfcitx5-dictation.so` Qt-free; capsule UI runs in `libexec/fcitx5-dictation-capsule` over a datagram `socketpair`.
 - Dispatch `InputContext` and UI updates via `fcitx::EventDispatcher`.
 - Update `po/zh_CN.po` when changing user-facing strings.

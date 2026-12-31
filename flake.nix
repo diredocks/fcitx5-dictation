@@ -10,6 +10,26 @@
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       mkPkgs = system: import nixpkgs { inherit system; };
+      commonNativeBuildInputs = pkgs: with pkgs; [
+        cmake
+        ninja
+        pkg-config
+        gettext
+        kdePackages.extra-cmake-modules
+      ];
+      commonBuildInputs = pkgs: with pkgs; [
+        fcitx5
+        libpulseaudio
+        curl
+        openssl
+        zlib
+        libopus
+        nlohmann_json
+        protozero
+        qt6.qtbase
+        qt6.qtwayland
+        kdePackages.layer-shell-qt
+      ];
     in
     {
       packages = forAllSystems (system:
@@ -18,30 +38,21 @@
           fcitx5-dictation = pkgs.stdenv.mkDerivation {
             pname = "fcitx5-dictation";
             version = "0.1.0";
-            src = ./.;
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./CMakeLists.txt
+                ./src
+                ./tests
+                ./po
+              ];
+            };
 
-            nativeBuildInputs = with pkgs; [
-              cmake
-              ninja
-              pkg-config
-              gettext
-              kdePackages.extra-cmake-modules
-              qt6.wrapQtAppsHook
+            nativeBuildInputs = commonNativeBuildInputs pkgs ++ [
+              pkgs.qt6.wrapQtAppsHook
             ];
 
-            buildInputs = with pkgs; [
-              fcitx5
-              libpulseaudio
-              curl
-              openssl
-              zlib
-              libopus
-              nlohmann_json
-              protozero
-              qt6.qtbase
-              qt6.qtwayland
-              kdePackages.layer-shell-qt
-            ];
+            buildInputs = commonBuildInputs pkgs;
 
             checkInputs = with pkgs; [
               catch2_3
@@ -85,28 +96,12 @@
         in
         {
           default = pkgs.mkShell {
-            nativeBuildInputs = with pkgs; [
-              cmake
-              ninja
-              pkg-config
-              gettext
-              kdePackages.extra-cmake-modules
-              clang-tools
+            nativeBuildInputs = commonNativeBuildInputs pkgs ++ [
+              pkgs.clang-tools
             ];
 
-            buildInputs = with pkgs; [
-              fcitx5
-              libpulseaudio
-              curl
-              openssl
-              zlib
-              libopus
-              nlohmann_json
-              protozero
-              qt6.qtbase
-              qt6.qtwayland
-              kdePackages.layer-shell-qt
-              catch2_3
+            buildInputs = commonBuildInputs pkgs ++ [
+              pkgs.catch2_3
             ];
           };
         });

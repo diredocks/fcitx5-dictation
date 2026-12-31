@@ -1,0 +1,25 @@
+---
+Checks: >-
+  -*,
+  bugprone-*,
+  -bugprone-branch-clone,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-narrowing-conversions,
+  -bugprone-signed-bitwise,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-prefer-member-initializer,
+  cppcoreguidelines-special-member-functions,
+  misc-unused-*,
+  modernize-*,
+  -modernize-use-designated-initializers,
+  -modernize-use-nodiscard,
+  -modernize-use-trailing-return-type,
+  performance-*,
+  -performance-enum-size,
+  -performance-unnecessary-value-param,
+  readability-const-return-type,
+  readability-redundant-*
+HeaderFilterRegex: '^.*/src/.*'
+ExcludeHeaderFilterRegex: '^/nix/store/.*'
+FormatStyle: none

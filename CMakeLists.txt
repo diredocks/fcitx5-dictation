@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(GNUInstallDirs)
 include(CTest)
@@ -14,6 +15,8 @@ option(BUILD_CAPSULE "Build Qt6 bottom capsule helper" ON)
 add_library(dictation_compile_warnings INTERFACE)
 target_compile_options(dictation_compile_warnings INTERFACE
     -Wall -Wextra -Wpedantic
+    -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Woverloaded-virtual
+    -Wdouble-promotion
 )
 target_include_directories(dictation_compile_warnings INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
