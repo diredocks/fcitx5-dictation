@@ -16,6 +16,7 @@ A lightweight voice input addon for fcitx5
 - [ ] Wayland `Capsule` overlay UI
 - [ ] Split ASR into standalone plugins
 - [ ] Floating-window preview via IME panel
+- [ ] OpenCC Integration
 
 ## Usage
 
