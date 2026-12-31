@@ -12,8 +12,7 @@
 #include <vector>
 
 #include "asr/asr_provider.h"
-
-struct OpusEncoder;
+#include "asr/opus_encoder.h"
 
 namespace fcitx::dictation::doubao {
 
@@ -31,9 +30,9 @@ inline constexpr std::string_view kDefaultWsEndpoint =
 inline constexpr std::string_view kDefaultRegistrationUrl =
     "https://log.snssdk.com/service/2/device_register/";
 
-inline constexpr int kOpusSampleRate = 16000;
-inline constexpr int kOpusChannels = 1;
-inline constexpr std::size_t kOpusFrameSamples = 320; // 20 ms @ 16 kHz
+using fcitx::dictation::kOpusChannels;
+using fcitx::dictation::kOpusFrameSamples;
+using fcitx::dictation::kOpusSampleRate;
 inline constexpr int kOpusBitrate = 32000;
 
 struct DoubaoImeConfig {
@@ -117,23 +116,7 @@ std::vector<uint8_t> serializeWsRequest(const WsRequest &req);
 bool parseWsResponse(std::span<const uint8_t> data, WsResponse &out,
                      std::string &error);
 
-class OpusFrameEncoder {
-public:
-    OpusFrameEncoder() noexcept = default;
-    ~OpusFrameEncoder() noexcept;
-
-    OpusFrameEncoder(const OpusFrameEncoder &) = delete;
-    OpusFrameEncoder &operator=(const OpusFrameEncoder &) = delete;
-    OpusFrameEncoder(OpusFrameEncoder &&other) noexcept;
-    OpusFrameEncoder &operator=(OpusFrameEncoder &&other) noexcept;
-
-    bool init(std::string &error);
-    bool encodeFrame(std::span<const int16_t> pcm, std::vector<uint8_t> &out,
-                     std::string &error);
-
-private:
-    ::OpusEncoder *encoder_ = nullptr;
-};
+using fcitx::dictation::OpusFrameEncoder;
 
 class TranscriptState {
 public:

@@ -129,7 +129,8 @@ struct HttpRequestData {
     std::vector<uint8_t> body;
 };
 
-inline bool readHttpRequest(int fd, HttpRequestData &out) {
+inline bool readHttpRequestHeaders(int fd, HttpRequestData &out,
+                                   std::string &remainderOut) {
     std::string buf;
     char tmp[1024];
     std::size_t headerEnd = std::string::npos;
@@ -155,7 +156,6 @@ inline bool readHttpRequest(int fd, HttpRequestData &out) {
     out.method = reqLine.substr(0, sp1);
     out.target = reqLine.substr(sp1 + 1, sp2 - sp1 - 1);
 
-    std::size_t contentLength = 0;
     if (lineEnd != std::string::npos) {
         lineStart = lineEnd + 2;
         while (lineStart < headerPart.size()) {
@@ -171,9 +171,6 @@ inline bool readHttpRequest(int fd, HttpRequestData &out) {
                 while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) {
                     v.erase(v.begin());
                 }
-                if (k == "content-length") {
-                    contentLength = static_cast<std::size_t>(std::stoul(v));
-                }
                 out.headers[std::move(k)] = std::move(v);
             }
             if (lineEnd == std::string::npos) {
@@ -183,8 +180,24 @@ inline bool readHttpRequest(int fd, HttpRequestData &out) {
         }
     }
 
-    const std::string remainder = buf.substr(headerEnd + 4);
+    remainderOut = buf.substr(headerEnd + 4);
+    return true;
+}
+
+inline bool readHttpRequest(int fd, HttpRequestData &out) {
+    std::string remainder;
+    if (!readHttpRequestHeaders(fd, out, remainder)) {
+        return false;
+    }
+
+    std::size_t contentLength = 0;
+    if (auto it = out.headers.find("content-length");
+        it != out.headers.end()) {
+        contentLength = static_cast<std::size_t>(std::stoul(it->second));
+    }
+
     out.body.assign(remainder.begin(), remainder.end());
+    char tmp[1024];
     while (out.body.size() < contentLength) {
         const ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
         if (n <= 0) {
@@ -196,6 +209,59 @@ inline bool readHttpRequest(int fd, HttpRequestData &out) {
     }
     out.body.resize(contentLength);
     return true;
+}
+
+inline bool readChunkedHttpBody(int fd, std::string &buf,
+                                std::vector<uint8_t> &out) {
+    out.clear();
+    char tmp[2048];
+    auto ensureLine = [&]() -> bool {
+        while (buf.find("\r\n") == std::string::npos) {
+            const ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
+            if (n <= 0) {
+                return false;
+            }
+            buf.append(tmp, static_cast<std::size_t>(n));
+        }
+        return true;
+    };
+    auto ensureBytes = [&](std::size_t count) -> bool {
+        while (buf.size() < count) {
+            const ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
+            if (n <= 0) {
+                return false;
+            }
+            buf.append(tmp, static_cast<std::size_t>(n));
+        }
+        return true;
+    };
+
+    while (true) {
+        if (!ensureLine()) {
+            return false;
+        }
+        const auto crlf = buf.find("\r\n");
+        std::string sizeStr = buf.substr(0, crlf);
+        const auto semi = sizeStr.find(';');
+        if (semi != std::string::npos) {
+            sizeStr.resize(semi);
+        }
+        const std::size_t chunkLen = std::stoul(sizeStr, nullptr, 16);
+        buf.erase(0, crlf + 2);
+        if (chunkLen == 0) {
+            if (!ensureBytes(2)) {
+                return false;
+            }
+            buf.erase(0, 2);
+            return true;
+        }
+        if (!ensureBytes(chunkLen + 2)) {
+            return false;
+        }
+        out.insert(out.end(), buf.begin(),
+                   buf.begin() + static_cast<std::ptrdiff_t>(chunkLen));
+        buf.erase(0, chunkLen + 2);
+    }
 }
 
 inline bool sendHttpResponse(int fd, int statusCode,
@@ -291,11 +357,16 @@ inline UniqueFd acceptAndUpgradeWs(const LoopbackListener &server,
     const std::string accept = base64Encode(
         sha1(reqOut.headers["sec-websocket-key"] +
              "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
-    const std::string resp =
+    std::string resp =
         "HTTP/1.1 101 Switching Protocols\r\n"
         "Upgrade: websocket\r\nConnection: Upgrade\r\n"
         "Sec-WebSocket-Accept: " +
-        accept + "\r\n\r\n";
+        accept + "\r\n";
+    if (auto it = reqOut.headers.find("sec-websocket-protocol");
+        it != reqOut.headers.end() && !it->second.empty()) {
+        resp += "Sec-WebSocket-Protocol: " + it->second + "\r\n";
+    }
+    resp += "\r\n";
     if (!sendAll(client.get(), resp.data(), resp.size())) return {};
     return client;
 }

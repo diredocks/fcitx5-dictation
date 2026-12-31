@@ -4,18 +4,14 @@
 #include <array>
 #include <cctype>
 #include <chrono>
-#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <nlohmann/json.hpp>
-#include <openssl/evp.h>
-#include <openssl/rand.h>
 #include <stdexcept>
 #include <sys/stat.h>
-#include <zlib.h>
 
+#include "asr/crypto_utils.h"
 #include "asr/curl_session.h"
-#include "common/fd.h"
 #include "common/file_utils.h"
 
 namespace fcitx::dictation::doubao {
@@ -30,17 +26,6 @@ constexpr std::array<uint8_t, 64> kTtConst = {
     0x08, 0xe8, 0xd6, 0x8d, 0x26, 0xa7, 0x2e, 0x37, 0xc1, 0xa9, 0x5a, 0x2f,
     0x1f, 0x05, 0xa5, 0x18, 0x92, 0xae, 0xf2, 0x94, 0x97, 0x32, 0xb6, 0x2a,
     0x38, 0xaa, 0xdd, 0x58};
-
-std::array<uint8_t, 64> sha512(std::span<const uint8_t> input) {
-    std::array<uint8_t, 64> digest{};
-    unsigned int len = 0;
-    if (EVP_Digest(input.data(), input.size(), digest.data(), &len,
-                   EVP_sha512(), nullptr) != 1 ||
-        len != digest.size()) {
-        throw std::runtime_error("OpenSSL SHA-512 failed");
-    }
-    return digest;
-}
 
 bool validNonZero(const std::string &v) { return !v.empty() && v != "0"; }
 
@@ -97,105 +82,47 @@ bool loadIdentity(const std::filesystem::path &path, DeviceIdentity &out,
 
 } // namespace
 
-int64_t currentEpochMs() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
+int64_t currentEpochMs() { return crypto::currentEpochMs(); }
 
 std::vector<uint8_t> gzipCompress(std::span<const uint8_t> input) {
-    z_stream zs{};
-    if (deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8,
-                     Z_DEFAULT_STRATEGY) != Z_OK) {
-        throw std::runtime_error("zlib deflateInit2 failed");
-    }
-    auto guard = makeScopeExit([&zs]() { deflateEnd(&zs); });
-
-    gz_header hdr{};
-    hdr.time = 0;
-    if (deflateSetHeader(&zs, &hdr) != Z_OK) {
-        throw std::runtime_error("zlib deflateSetHeader failed");
-    }
-
-    zs.next_in =
-        const_cast<Bytef *>(reinterpret_cast<const Bytef *>(input.data()));
-    zs.avail_in = static_cast<uInt>(input.size());
-
-    std::vector<uint8_t> out;
-    std::array<uint8_t, 4096> chunk{};
-    int rc = Z_OK;
-    do {
-        zs.next_out = chunk.data();
-        zs.avail_out = static_cast<uInt>(chunk.size());
-        rc = deflate(&zs, Z_FINISH);
-        if (rc != Z_OK && rc != Z_STREAM_END) {
-            throw std::runtime_error("zlib deflate failed");
-        }
-        out.insert(out.end(), chunk.data(),
-                   chunk.data() + (chunk.size() - zs.avail_out));
-    } while (rc != Z_STREAM_END);
-    return out;
+    return crypto::gzipCompress(input);
 }
 
 std::vector<uint8_t> encodeTtEncrypt(std::span<const uint8_t> gzipBytes,
                                      std::span<const uint8_t> salt) {
     std::array<uint8_t, 32> actualSalt{};
     if (salt.empty()) {
-        if (RAND_bytes(actualSalt.data(), 32) != 1) {
-            throw std::runtime_error("OpenSSL RAND_bytes failed");
-        }
+        crypto::randomBytes(actualSalt);
     } else if (salt.size() == 32) {
         std::copy(salt.begin(), salt.end(), actualSalt.begin());
     } else {
         throw std::invalid_argument("ttEncrypt salt must be exactly 32 bytes");
     }
 
-    const auto saltHash = sha512(actualSalt);
+    const auto saltHash = crypto::sha512(actualSalt);
     std::array<uint8_t, 128> keyMat{};
     std::copy(saltHash.begin(), saltHash.end(), keyMat.begin());
     std::copy(kTtConst.begin(), kTtConst.end(), keyMat.begin() + 64);
-    const auto derived = sha512(keyMat);
+    const auto derived = crypto::sha512(keyMat);
 
-    const auto payloadHash = sha512(gzipBytes);
+    const auto payloadHash = crypto::sha512(gzipBytes);
     std::vector<uint8_t> plain(payloadHash.begin(), payloadHash.end());
     plain.insert(plain.end(), gzipBytes.begin(), gzipBytes.end());
 
-    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-    if (!ctx) throw std::runtime_error("EVP_CIPHER_CTX_new failed");
-    auto guard = makeScopeExit([ctx]() { EVP_CIPHER_CTX_free(ctx); });
-
-    if (EVP_EncryptInit_ex(ctx, EVP_aes_128_cbc(), nullptr, derived.data(),
-                           derived.data() + 16) != 1) {
-        throw std::runtime_error("EVP_EncryptInit_ex failed");
-    }
+    std::array<uint8_t, 16> key{};
+    std::array<uint8_t, 16> iv{};
+    std::copy_n(derived.data(), 16, key.begin());
+    std::copy_n(derived.data() + 16, 16, iv.begin());
+    const auto cipher = crypto::aes128CbcEncrypt(key, iv, plain);
 
     std::vector<uint8_t> out(kTtMagic.begin(), kTtMagic.end());
     out.insert(out.end(), actualSalt.begin(), actualSalt.end());
-    const std::size_t off = out.size();
-    out.resize(off + plain.size() + 16);
-
-    int n1 = 0, n2 = 0;
-    if (EVP_EncryptUpdate(ctx, out.data() + off, &n1, plain.data(),
-                          static_cast<int>(plain.size())) != 1 ||
-        EVP_EncryptFinal_ex(ctx, out.data() + off + n1, &n2) != 1) {
-        throw std::runtime_error("AES-128-CBC encryption failed");
-    }
-    out.resize(off + static_cast<std::size_t>(n1 + n2));
+    out.insert(out.end(), cipher.begin(), cipher.end());
     return out;
 }
 
 std::string base64Encode(std::span<const uint8_t> data) {
-    if (data.empty()) {
-        return {};
-    }
-    std::string out(((data.size() + 2) / 3) * 4, '\0');
-    const int n = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(out.data()),
-                                  data.data(), static_cast<int>(data.size()));
-    if (n < 0) {
-        throw std::runtime_error("EVP_EncodeBlock failed");
-    }
-    out.resize(static_cast<std::size_t>(n));
-    return out;
+    return crypto::base64Encode(data);
 }
 
 std::filesystem::path defaultIdentityPath() {
@@ -206,9 +133,8 @@ std::string generateGuestDeviceId() {
     constexpr uint64_t kMin = 1000000000000000ULL;
     constexpr uint64_t kRange = 9000000000000000ULL;
     uint64_t raw = 0;
-    if (RAND_bytes(reinterpret_cast<unsigned char *>(&raw), sizeof(raw)) != 1) {
-        throw std::runtime_error("OpenSSL RAND_bytes failed");
-    }
+    crypto::randomBytes(
+        std::span<uint8_t>(reinterpret_cast<uint8_t *>(&raw), sizeof(raw)));
     const uint64_t did = kMin + (raw % kRange);
     return std::to_string(did);
 }
@@ -234,35 +160,10 @@ bool isValidDeviceId(std::string_view id) noexcept {
 }
 
 std::string generateRandomHex(std::size_t numBytes) {
-    static constexpr char kHex[] = "0123456789abcdef";
-    std::vector<uint8_t> buf(numBytes);
-    if (numBytes > 0 && RAND_bytes(buf.data(), static_cast<int>(numBytes)) != 1) {
-        throw std::runtime_error("OpenSSL RAND_bytes failed");
-    }
-    std::string out;
-    out.reserve(numBytes * 2);
-    for (uint8_t b : buf) {
-        out.push_back(kHex[(b >> 4) & 0x0F]);
-        out.push_back(kHex[b & 0x0F]);
-    }
-    return out;
+    return crypto::generateRandomHex(numBytes, false);
 }
 
-std::string generateUuidV4() {
-    std::array<uint8_t, 16> b{};
-    if (RAND_bytes(b.data(), 16) != 1) {
-        throw std::runtime_error("OpenSSL RAND_bytes failed");
-    }
-    b[6] = static_cast<uint8_t>((b[6] & 0x0F) | 0x40);
-    b[8] = static_cast<uint8_t>((b[8] & 0x3F) | 0x80);
-    char out[37];
-    std::snprintf(
-        out, sizeof(out),
-        "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10],
-        b[11], b[12], b[13], b[14], b[15]);
-    return std::string(out);
-}
+std::string generateUuidV4() { return crypto::generateUuidV4(); }
 
 std::string buildRegistrationPayloadJson(const DeviceIdentity &state,
                                          std::string_view reqId,

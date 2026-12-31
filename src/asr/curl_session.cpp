@@ -71,6 +71,17 @@ UniqueCurl makeCurlEasy() {
     return UniqueCurl(curl_easy_init());
 }
 
+void CurlMultiDeleter::operator()(CURLM *handle) const noexcept {
+    if (handle) {
+        curl_multi_cleanup(handle);
+    }
+}
+
+UniqueCurlMulti makeCurlMulti() {
+    ensureCurlGlobalInit();
+    return UniqueCurlMulti(curl_multi_init());
+}
+
 CurlHeaderList::~CurlHeaderList() noexcept {
     if (head_) {
         curl_slist_free_all(head_);
@@ -96,6 +107,12 @@ void CurlHeaderList::append(std::string_view header) {
     head_ = curl_slist_append(head_, line.c_str());
 }
 
+void CurlHeaderList::appendEmpty(std::string_view name) {
+    std::string line(name);
+    line.push_back(';');
+    head_ = curl_slist_append(head_, line.c_str());
+}
+
 void applyCurlCommonConfig(CURL *curl, const CurlCommonConfig &config) {
     if (!curl) {
         return;
@@ -113,6 +130,13 @@ void applyCurlCommonConfig(CURL *curl, const CurlCommonConfig &config) {
     }
     if (!config.noProxy.empty()) {
         curl_easy_setopt(curl, CURLOPT_NOPROXY, config.noProxy.c_str());
+    }
+    if (config.tcpNoDelay) {
+        curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
+    }
+    if (config.http1Only) {
+        curl_easy_setopt(curl, CURLOPT_HTTP_VERSION,
+                         static_cast<long>(CURL_HTTP_VERSION_1_1));
     }
 }
 
@@ -139,33 +163,43 @@ std::string curlUrlEncode(CURL *curl, std::string_view value) {
     return result;
 }
 
-bool curlHttpPost(std::string_view url, std::span<const uint8_t> body,
-                  const CurlHeaderList &headers, const CurlCommonConfig &config,
-                  std::stop_token st, HttpPostResult &out, std::string &error,
-                  std::size_t maxResponseBytes) {
+bool CurlHttpClient::post(std::string_view url, std::span<const uint8_t> body,
+                          const CurlHeaderList &headers,
+                          const CurlCommonConfig &config, std::stop_token st,
+                          HttpPostResult &out, std::string &error,
+                          std::size_t maxResponseBytes) {
     out = HttpPostResult{};
-    UniqueCurl curl = makeCurlEasy();
-    if (!curl) {
-        error = "Failed to initialize libcurl handle";
-        return false;
+    if (!curl_) {
+        curl_ = makeCurlEasy();
+        if (!curl_) {
+            error = "Failed to initialize libcurl handle";
+            return false;
+        }
+    } else {
+        curl_easy_reset(curl_.get());
     }
 
-    applyCurlCommonConfig(curl.get(), config);
+    applyCurlCommonConfig(curl_.get(), config);
     CurlStopContext stopCtx{st, Clock::time_point::max()};
-    applyCurlStopToken(curl.get(), stopCtx);
+    applyCurlStopToken(curl_.get(), stopCtx);
 
     const std::string urlStr(url);
     WriteCtx writeCtx{{}, maxResponseBytes};
-    curl_easy_setopt(curl.get(), CURLOPT_URL, urlStr.c_str());
-    curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
-    curl_easy_setopt(curl.get(), CURLOPT_POST, 1L);
-    curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, body.data());
-    curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDSIZE_LARGE,
+    curl_easy_setopt(curl_.get(), CURLOPT_URL, urlStr.c_str());
+    curl_easy_setopt(curl_.get(), CURLOPT_HTTPHEADER, headers.get());
+    curl_easy_setopt(curl_.get(), CURLOPT_POST, 1L);
+    curl_easy_setopt(curl_.get(), CURLOPT_POSTFIELDS,
+                     body.empty() ? "" : static_cast<const void *>(body.data()));
+    curl_easy_setopt(curl_.get(), CURLOPT_POSTFIELDSIZE_LARGE,
                      static_cast<curl_off_t>(body.size()));
-    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, writeCallback);
-    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &writeCtx);
+    curl_easy_setopt(curl_.get(), CURLOPT_WRITEFUNCTION, writeCallback);
+    curl_easy_setopt(curl_.get(), CURLOPT_WRITEDATA, &writeCtx);
 
-    const CURLcode rc = curl_easy_perform(curl.get());
+    const CURLcode rc = curl_easy_perform(curl_.get());
+    curl_easy_setopt(curl_.get(), CURLOPT_NOPROGRESS, 1L);
+    curl_easy_setopt(curl_.get(), CURLOPT_XFERINFOFUNCTION, nullptr);
+    curl_easy_setopt(curl_.get(), CURLOPT_XFERINFODATA, nullptr);
+
     if (rc != CURLE_OK) {
         error = st.stop_requested()
                     ? "HTTP request cancelled"
@@ -174,9 +208,18 @@ bool curlHttpPost(std::string_view url, std::span<const uint8_t> body,
         return false;
     }
 
-    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &out.statusCode);
+    curl_easy_getinfo(curl_.get(), CURLINFO_RESPONSE_CODE, &out.statusCode);
     out.body = std::move(writeCtx.body);
     return true;
+}
+
+bool curlHttpPost(std::string_view url, std::span<const uint8_t> body,
+                  const CurlHeaderList &headers, const CurlCommonConfig &config,
+                  std::stop_token st, HttpPostResult &out, std::string &error,
+                  std::size_t maxResponseBytes) {
+    CurlHttpClient client;
+    return client.post(url, body, headers, config, st, out, error,
+                       maxResponseBytes);
 }
 
 bool CurlWebSocket::connect(const std::string &url,
@@ -249,18 +292,26 @@ bool CurlWebSocket::sendFrame(std::span<const uint8_t> payload,
     }
     const auto deadline = Clock::now() + kSendTimeout;
     std::size_t offset = 0;
-    while (offset < payload.size()) {
+    do {
         if (st.stop_requested()) {
             error = "Cancelled";
             return false;
         }
         std::size_t sent = 0;
-        const CURLcode rc =
-            curl_ws_send(curl_.get(), payload.data() + offset,
-                         payload.size() - offset, &sent, 0, wsFlags);
-        if (rc == CURLE_OK && sent > 0) {
-            offset += sent;
-            continue;
+        const void *ptr = payload.empty()
+                              ? static_cast<const void *>("")
+                              : static_cast<const void *>(payload.data() + offset);
+        const CURLcode rc = curl_ws_send(curl_.get(), ptr,
+                                         payload.size() - offset, &sent, 0,
+                                         wsFlags);
+        if (rc == CURLE_OK) {
+            if (payload.empty()) {
+                return true;
+            }
+            if (sent > 0) {
+                offset += sent;
+                continue;
+            }
         }
         if (rc == CURLE_AGAIN || (rc == CURLE_OK && sent == 0)) {
             if (Clock::now() >= deadline) {
@@ -272,7 +323,7 @@ bool CurlWebSocket::sendFrame(std::span<const uint8_t> payload,
         }
         error = std::string("WebSocket send failed: ") + curl_easy_strerror(rc);
         return false;
-    }
+    } while (offset < payload.size());
     return true;
 }
 
@@ -287,6 +338,10 @@ bool CurlWebSocket::sendText(std::string_view payload, std::stop_token st,
                          reinterpret_cast<const uint8_t *>(payload.data()),
                          payload.size()),
                      CURLWS_TEXT, st, error);
+}
+
+bool CurlWebSocket::sendPing(std::stop_token st, std::string &error) {
+    return sendFrame({}, CURLWS_PING, st, error);
 }
 
 CurlWebSocket::RecvStatus
@@ -374,6 +429,30 @@ CurlWebSocket::recvNextFrame(FrameType &type, std::vector<uint8_t> &out,
             rxKind = RxKind::None;
             message.clear();
         }
+    }
+}
+
+CurlWebSocket::RecvStatus
+CurlWebSocket::recvFrameWithTimeout(FrameType &type, std::vector<uint8_t> &out,
+                                    int timeoutMs, std::stop_token st,
+                                    std::string &error) {
+    const auto deadline =
+        Clock::now() + std::chrono::milliseconds(std::max(0, timeoutMs));
+    while (true) {
+        if (st.stop_requested()) {
+            return RecvStatus::Closed;
+        }
+        const auto s = recvNextFrame(type, out, st, error);
+        if (s != RecvStatus::Again) {
+            return s;
+        }
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              deadline - Clock::now())
+                              .count();
+        if (left <= 0) {
+            return RecvStatus::Again;
+        }
+        waitSocket(POLLIN, static_cast<int>(std::clamp<int64_t>(left, 1, 50)));
     }
 }
 

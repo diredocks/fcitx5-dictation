@@ -60,6 +60,7 @@ dictation_add_test_suite(
     PREFIX asr
     SOURCES
         asr/test_asr_provider.cpp
+        asr/test_shared_utils.cpp
         asr/doubao/test_codec.cpp
         asr/doubao/test_identity.cpp
         asr/doubao/test_provider.cpp

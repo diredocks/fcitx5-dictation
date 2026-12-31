@@ -37,6 +37,7 @@
               zlib
               libopus
               nlohmann_json
+              protozero
               qt6.qtbase
               qt6.qtwayland
               kdePackages.layer-shell-qt
@@ -101,6 +102,7 @@
               zlib
               libopus
               nlohmann_json
+              protozero
               qt6.qtbase
               qt6.qtwayland
               kdePackages.layer-shell-qt

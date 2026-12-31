@@ -24,6 +24,13 @@ struct CurlDeleter {
 using UniqueCurl = std::unique_ptr<CURL, CurlDeleter>;
 UniqueCurl makeCurlEasy();
 
+struct CurlMultiDeleter {
+    void operator()(CURLM *handle) const noexcept;
+};
+
+using UniqueCurlMulti = std::unique_ptr<CURLM, CurlMultiDeleter>;
+UniqueCurlMulti makeCurlMulti();
+
 /// Move-only RAII wrapper for curl_slist HTTP headers.
 class CurlHeaderList {
 public:
@@ -36,6 +43,9 @@ public:
     CurlHeaderList &operator=(CurlHeaderList &&other) noexcept;
 
     void append(std::string_view header);
+    /// Appends "Name;" so libcurl sends the header with an empty value rather
+    /// than stripping it.
+    void appendEmpty(std::string_view name);
     curl_slist *get() const noexcept { return head_; }
 
 private:
@@ -47,9 +57,12 @@ struct CurlCommonConfig {
     long transferTimeoutMs = 0;
     std::string proxyUrl;
     std::string noProxy;
+    bool tcpNoDelay = false;
+    bool http1Only = false;
 };
 
-/// Always sets CURLOPT_NOSIGNAL = 1L, timeouts, and optional proxy/noproxy.
+/// Always sets CURLOPT_NOSIGNAL = 1L, timeouts, and optional proxy/noproxy,
+/// TCP_NODELAY, and HTTP/1.1 forcing.
 void applyCurlCommonConfig(CURL *curl, const CurlCommonConfig &config);
 
 struct CurlStopContext {
@@ -68,6 +81,20 @@ std::string curlUrlEncode(CURL *curl, std::string_view value);
 struct HttpPostResult {
     long statusCode = 0;
     std::string body;
+};
+
+/// Reusable HTTP POST client keeping a persistent CURL handle for keep-alive.
+class CurlHttpClient {
+public:
+    CurlHttpClient() noexcept = default;
+
+    bool post(std::string_view url, std::span<const uint8_t> body,
+              const CurlHeaderList &headers, const CurlCommonConfig &config,
+              std::stop_token st, HttpPostResult &out, std::string &error,
+              std::size_t maxResponseBytes = 1024U * 1024U);
+
+private:
+    UniqueCurl curl_;
 };
 
 /// Executes a bounded binary HTTP POST using CURLOPT_POSTFIELDSIZE_LARGE.
@@ -90,8 +117,12 @@ public:
                     std::string &error);
     bool sendText(std::string_view payload, std::stop_token st,
                   std::string &error);
+    bool sendPing(std::stop_token st, std::string &error);
     RecvStatus recvNextFrame(FrameType &type, std::vector<uint8_t> &out,
                              std::stop_token st, std::string &error);
+    RecvStatus recvFrameWithTimeout(FrameType &type, std::vector<uint8_t> &out,
+                                    int timeoutMs, std::stop_token st,
+                                    std::string &error);
     RecvStatus recvNextBinary(std::vector<uint8_t> &out, std::stop_token st,
                               std::string &error);
     void closeGracefully() noexcept;

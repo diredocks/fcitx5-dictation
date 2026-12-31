@@ -31,6 +31,12 @@ find_package(nlohmann_json REQUIRED)
 find_package(PkgConfig REQUIRED)
 find_package(Gettext REQUIRED)
 
+find_path(PROTOZERO_INCLUDE_DIR NAMES protozero/pbf_reader.hpp REQUIRED)
+add_library(protozero::protozero INTERFACE IMPORTED)
+set_target_properties(protozero::protozero PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${PROTOZERO_INCLUDE_DIR}"
+)
+
 pkg_check_modules(PULSE_SIMPLE REQUIRED IMPORTED_TARGET libpulse-simple)
 pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
 
