@@ -11,12 +11,11 @@ A lightweight voice input addon for fcitx5
 
 ## TODO
 
-- [ ] `Antigravity CLI` ASR engine
+- [ ] OpenCC Integration
 - [ ] LLM post-processing plugin
 - [ ] Wayland `Capsule` overlay UI
-- [x] Split ASR into standalone plugins
 - [ ] Floating-window preview via IME panel
-- [ ] OpenCC Integration
+- [x] Split ASR into standalone plugins
 
 ## Usage
 
